@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<!--
+  PROTOTYPE — 一次性样稿，不进 main。
+  问题：欢迎向导长什么样？（Kitje #14）
+  结论（2026-12-14）：D 定稿，即 A 的框架 + C 的语言列表和“按下快捷键弹出启动器”。A、B、C 留作对照。
+  三种结构完全不同的方案，用底部的切换条（或 ← →）切换，地址栏 ?variant=A|B|C 可分享：
+    A 居中卡片（560×460）：一页一个主角，底部圆点进度，左右滑动翻页
+    B 侧栏步骤（760×480）：左侧 6 步清单，右侧像 Windows 设置页的分组卡片
+    C 像启动器（640 宽，高度随内容）：顶部像搜索框，内容是一行行结果，键盘优先
+    D A 的框架 + C 的点子（560×460）：问候只用支持的三种语言、竖排语言列表、试按成功后弹出启动器
+  配色、字体、键帽、选中行都取自现有启动器（src/app.rs 的 Palette、src/style.rs）。
+  动画只用透明度、位移、缩放和宽高，都是 egui 能直接画的；“亚克力”在这里用 CSS backdrop-filter 模拟。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE · 欢迎向导</title>
+<style>
+:root{
+  --accent:#0A84FF; --ease:cubic-bezier(.215,.61,.355,1);
+  --font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;
+}
+body.dark{
+  --tint:rgba(30,30,33,.72); --text:#EEEEF2; --dim:#96969E; --header:#84848C;
+  --line:rgba(255,255,255,.09); --hover:rgba(255,255,255,.05); --footer:rgba(255,255,255,.03);
+  --keybg:rgba(255,255,255,.07); --keyline:rgba(255,255,255,.12); --group:rgba(255,255,255,.04);
+  --rail:rgba(0,0,0,.16); --ok:#30D158; --warn:#FFB340; --danger:#FF6961; --shadow:rgba(0,0,0,.45);
+}
+body.light{
+  --tint:rgba(248,248,250,.76); --text:#16161A; --dim:#686870; --header:#787880;
+  --line:rgba(0,0,0,.08); --hover:rgba(0,0,0,.04); --footer:rgba(0,0,0,.025);
+  --keybg:rgba(0,0,0,.04); --keyline:rgba(0,0,0,.10); --group:rgba(255,255,255,.55);
+  --rail:rgba(255,255,255,.35); --ok:#1E9E46; --warn:#C77700; --danger:#D72828; --shadow:rgba(0,0,0,.22);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;font-family:var(--font);-webkit-font-smoothing:antialiased}
+/* 假桌面：给亚克力一点可模糊的东西 */
+.desk{position:fixed;inset:0;background:
+  radial-gradient(40% 50% at 22% 30%,#3a6df0 0,transparent 70%),
+  radial-gradient(35% 45% at 78% 70%,#c2368f 0,transparent 70%),
+  radial-gradient(30% 40% at 70% 20%,#18a39a 0,transparent 70%),
+  linear-gradient(135deg,#101828,#241536)}
+body.light .desk{background:
+  radial-gradient(40% 50% at 22% 30%,#8fb3ff 0,transparent 70%),
+  radial-gradient(35% 45% at 78% 70%,#f6a6d0 0,transparent 70%),
+  radial-gradient(30% 40% at 70% 20%,#8ee3d6 0,transparent 70%),
+  linear-gradient(135deg,#dfe7f5,#efe3f2)}
+.desk i{position:absolute;border-radius:50%;filter:blur(1px);opacity:.55}
+.ic{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-style:normal;line-height:1;display:inline-block}
+
+/* 窗口：约 20 px 圆角 + 系统亚克力 */
+.win{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);border-radius:20px;
+  background:var(--tint);backdrop-filter:blur(40px) saturate(160%);-webkit-backdrop-filter:blur(40px) saturate(160%);
+  border:1px solid var(--line);box-shadow:0 28px 72px var(--shadow);color:var(--text);overflow:hidden;
+  transition:opacity .25s var(--ease), transform .25s var(--ease)}
+.win.gone{opacity:0;transform:translate(-50%,-48%) scale(.98);pointer-events:none}
+.dim{color:var(--dim)}
+h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.2px}
+p{margin:0}
+
+/* 按钮 */
+.btn{font:inherit;font-size:14px;height:34px;padding:0 16px;border-radius:10px;border:1px solid var(--keyline);
+  background:var(--keybg);color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background .12s,transform .08s}
+.btn:hover{background:var(--hover)}
+.btn:active{transform:translateY(1px)}
+.btn.pri{background:var(--accent);border-color:transparent;color:#fff;font-weight:600}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--dim)}
+.btn.ghost:hover{color:var(--text);background:var(--hover)}
+.btn[disabled]{opacity:.5;pointer-events:none}
+.kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:5px;
+  background:var(--keybg);border:1px solid var(--keyline);font-size:11px;color:var(--dim)}
+
+/* 键帽 */
+.caps{display:inline-flex;align-items:center;gap:10px}
+.kc{display:inline-flex;align-items:center;justify-content:center;min-width:60px;height:56px;padding:0 18px;border-radius:12px;
+  background:var(--keybg);border:1px solid var(--keyline);border-bottom-width:4px;font-size:22px;font-weight:600;cursor:pointer;
+  transition:transform 70ms,border-width 70ms,background .15s,border-color .15s,box-shadow .2s}
+.kc.sm{min-width:40px;height:34px;font-size:14px;padding:0 10px;border-radius:8px;border-bottom-width:3px}
+.kc.xs{min-width:28px;height:24px;font-size:12px;padding:0 7px;border-radius:6px;border-bottom-width:2px;font-weight:600}
+.kc.down{transform:translateY(3px);border-bottom-width:1px;background:color-mix(in srgb,var(--accent) 28%,transparent);border-color:var(--accent)}
+.kc.ok{border-color:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 20%,transparent)}
+.plus{color:var(--dim);font-size:16px}
+
+/* 状态小标签 */
+.chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:12px;font-size:12.5px;font-weight:600}
+.chip.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.chip.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 15%,transparent)}
+.chip.bad{color:var(--danger);background:color-mix(in srgb,var(--danger) 14%,transparent)}
+.chip.info{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+
+/* 开关 */
+.sw{width:40px;height:22px;border-radius:11px;border:1px solid var(--keyline);background:var(--keybg);position:relative;flex:none;transition:background .18s}
+.sw i{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:7px;background:var(--dim);transition:transform .18s var(--ease),background .18s}
+.sw.on{background:var(--accent);border-color:transparent}
+.sw.on i{transform:translateX(18px);background:#fff}
+
+/* 分组卡片（B 主用，A 偏好页也用） */
+.group{background:var(--group);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.grow{display:flex;align-items:center;gap:12px;padding:12px 16px;min-height:52px;cursor:default}
+.grow+.grow{border-top:1px solid var(--line)}
+.grow.click{cursor:pointer}.grow.click:hover{background:var(--hover)}
+.grow .t{font-size:14px}.grow .s{font-size:12.5px;color:var(--dim);margin-top:2px;line-height:1.4}
+.grow .fill{flex:1;min-width:0}
+
+/* 图标块，和启动器结果行一样：彩色底 + 白色图标 */
+.tile{width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:16px;flex:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,0)),var(--c,#5856D6);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+
+/* 进度 */
+.bar{height:4px;border-radius:2px;background:var(--keybg);overflow:hidden;position:relative}
+.bar b{position:absolute;inset:0 auto 0 0;background:var(--accent);border-radius:2px;transition:width .12s linear}
+.bar.indet b{width:30%!important;animation:indet 1.1s var(--ease) infinite}
+@keyframes indet{from{left:-30%}to{left:100%}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid var(--keyline);border-top-color:var(--accent);animation:spin .8s linear infinite}
+
+/* ===== 方案 A：居中卡片 ===== */
+.va,.vd{width:560px;height:460px;display:flex;flex-direction:column}
+.a-host{position:relative;flex:1;overflow:hidden}
+.a-pg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px 40px 0}
+.a-foot{height:68px;display:flex;align-items:center;justify-content:space-between;padding:0 20px}
+.a-dots{display:flex;gap:6px}
+.a-dots i{width:6px;height:6px;border-radius:3px;background:var(--keyline);transition:width .25s var(--ease),background .25s}
+.a-dots i.on{width:20px;background:var(--accent)}
+.a-dots i.done{background:color-mix(in srgb,var(--accent) 45%,transparent)}
+.a-side{width:150px;display:flex}.a-side.r{justify-content:flex-end}
+.a-p0 .greet{font-size:52px;font-weight:600;height:72px;display:flex;align-items:center;transition:transform .45s var(--ease)}
+.a-p0 .pick{opacity:0;transform:translateY(10px);transition:opacity .35s var(--ease) .1s,transform .35s var(--ease) .1s;pointer-events:none}
+.a-p0.reveal .greet{transform:translateY(-14px) scale(.72)}
+.a-p0.reveal .pick{opacity:1;transform:none;pointer-events:auto}
+.seg{display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--keybg);border:1px solid var(--line);margin:14px 0 12px}
+.seg button{font:inherit;font-size:14px;border:0;background:transparent;color:var(--text);height:36px;padding:0 20px;border-radius:9px;cursor:pointer;transition:background .18s}
+.seg button.on{background:var(--accent);color:#fff;font-weight:600}
+.ringwrap{position:relative;width:104px;height:104px;display:flex;align-items:center;justify-content:center;margin-bottom:18px}
+.ringwrap svg{position:absolute;inset:0;transform:rotate(-90deg)}
+.ringwrap.indet svg{animation:spin 1.1s linear infinite}
+.ringwrap .tile{width:64px;height:64px;border-radius:16px;font-size:30px}
+.pulse{position:absolute;left:50%;top:50%;width:100%;height:100%;border-radius:20px;border:2px solid var(--ok);transform:translate(-50%,-50%);opacity:0;pointer-events:none}
+.ex{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:440px;margin-top:20px}
+.exc{text-align:left;padding:14px 16px;border-radius:12px;background:var(--keybg);border:1px solid var(--line);cursor:pointer;transition:background .15s,border-color .15s,transform .1s}
+.exc:hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.exc:active{transform:scale(.98)}
+.exc code{font-family:"Cascadia Code",Consolas,monospace;font-size:17px;font-weight:600}
+.exc div{font-size:12.5px;color:var(--dim);margin-top:4px}
+.check{width:76px;height:76px;margin-bottom:18px}
+.check circle{stroke:var(--ok);stroke-width:4;fill:color-mix(in srgb,var(--ok) 12%,transparent)}
+.check path{stroke:var(--ok);stroke-width:5;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:60;stroke-dashoffset:60;animation:draw .5s var(--ease) .2s forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+
+/* ===== 方案 D：A 的框架 + C 的语言列表 ===== */
+.d-list{width:380px;display:flex;flex-direction:column;gap:3px;margin:14px 0 12px;text-align:left}
+.lrow{display:flex;align-items:center;gap:12px;padding:9px 14px;border-radius:10px;cursor:pointer;transition:background .15s}
+.lrow:hover{background:var(--hover)}
+.lrow.sel{background:var(--accent);color:#fff}
+.lrow .t{font-size:15px;font-weight:600}.lrow .s{font-size:12px;color:var(--dim);margin-top:1px}
+.lrow.sel .s{color:rgba(255,255,255,.82)}
+.lrow.sel .kbd{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.3);color:#fff}
+.lrow .ck{width:16px;font-size:13px;text-align:center}
+
+/* ===== 方案 B：侧栏步骤 ===== */
+.vb{width:760px;height:480px;display:grid;grid-template-columns:212px 1fr}
+.b-rail{background:var(--rail);border-right:1px solid var(--line);padding:22px 12px 18px;display:flex;flex-direction:column;position:relative}
+.b-logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;padding:0 10px 22px}
+.b-logo .tile{width:26px;height:26px;font-size:13px;border-radius:7px}
+.b-steps{position:relative}
+.b-hl{position:absolute;left:0;right:0;height:38px;border-radius:9px;background:var(--hover);transition:top .3s var(--ease)}
+.b-hl::before{content:"";position:absolute;left:0;top:11px;width:3px;height:16px;border-radius:2px;background:var(--accent)}
+.b-step{position:relative;height:38px;display:flex;align-items:center;gap:10px;padding:0 12px;font-size:13.5px;color:var(--dim)}
+.b-step.on{color:var(--text);font-weight:600}
+.b-step .n{width:20px;height:20px;border-radius:10px;border:1.5px solid var(--keyline);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600}
+.b-step.on .n{border-color:var(--accent);color:var(--accent)}
+.b-step.done .n{background:var(--accent);border-color:var(--accent);color:#fff;font-size:10px}
+.b-rail .note{margin-top:auto;font-size:11.5px;color:var(--header);padding:0 10px;line-height:1.5}
+.b-main{display:flex;flex-direction:column;min-width:0}
+.b-host{position:relative;flex:1;overflow:hidden}
+.b-pg{position:absolute;inset:0;padding:34px 40px 0;display:flex;flex-direction:column;gap:16px}
+.b-pg .sub{font-size:13.5px;color:var(--dim);margin-top:-8px;line-height:1.5}
+.b-foot{height:60px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 22px 0 40px;background:var(--footer)}
+.b-greet{font-size:56px;font-weight:600;letter-spacing:-1px;height:76px;margin-top:-6px}
+.radio{width:18px;height:18px;border-radius:9px;border:1.5px solid var(--keyline);flex:none;transition:border .15s}
+.radio.on{border:5px solid var(--accent)}
+.trybox{border:1.5px dashed var(--keyline);border-radius:12px;height:64px;display:flex;align-items:center;justify-content:center;gap:10px;font-size:14px;color:var(--dim);transition:all .25s var(--ease)}
+.trybox.ok{border-style:solid;border-color:transparent;background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok);font-weight:600}
+.infobar{border-radius:10px;padding:12px 14px;background:color-mix(in srgb,var(--warn) 10%,transparent);border:1px solid color-mix(in srgb,var(--warn) 30%,transparent);font-size:13px;line-height:1.5;display:flex;flex-direction:column;gap:10px}
+.mark{width:20px;text-align:center;font-size:14px}
+.mark.ok{color:var(--ok)}.mark.bad{color:var(--danger)}.mark.na{color:var(--header)}
+
+/* ===== 方案 C：像启动器 ===== */
+.vc{width:640px}
+.c-top{height:64px;display:flex;align-items:center;gap:14px;padding:0 20px}
+.c-top .ic{font-size:19px;color:var(--dim)}
+.c-q{font-size:22px;white-space:nowrap;overflow:hidden;flex:1}
+.caret{display:inline-block;width:2px;height:26px;background:var(--accent);vertical-align:-5px;margin-left:2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.c-prog{height:2px;background:var(--line)}
+.c-prog b{display:block;height:100%;background:var(--accent);transition:width .35s var(--ease)}
+.c-host{padding:6px 0 8px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;margin:2px 8px;padding:9px 12px;border-radius:10px;position:relative;cursor:pointer;overflow:hidden}
+.row.static{cursor:default}
+.row.sel{background:var(--accent);color:#fff}
+.row.sel .s,.row.sel .dim{color:rgba(255,255,255,.82)}
+.row .t{font-size:14.5px;position:relative}.row .s{font-size:12.5px;color:var(--dim);margin-top:1px;position:relative}
+.row .fill{flex:1;min-width:0;position:relative}
+.row .rt{position:relative;display:flex;align-items:center;gap:6px}
+.row.sel .kbd{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.3);color:#fff}
+.row.sel .sw{border-color:rgba(255,255,255,.5)}
+.row.sel .sw.on{background:#fff}.row.sel .sw.on i{background:var(--accent)}
+.row .pfill{position:absolute;inset:0 auto 0 0;background:rgba(255,255,255,.18);transition:width .12s linear}
+.row .pfill.indet{width:100%!important;background:linear-gradient(90deg,transparent,rgba(255,255,255,.22),transparent);background-size:40% 100%;background-repeat:no-repeat;animation:shimmer 1.2s linear infinite}
+@keyframes shimmer{from{background-position:-40% 0}to{background-position:140% 0}}
+.c-note{font-size:12px;color:var(--header);padding:6px 20px 2px}
+.c-foot{height:36px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;border-top:1px solid var(--line);background:var(--footer);font-size:12px;color:var(--header)}
+.c-foot .hints{display:flex;gap:12px;align-items:center}
+.c-foot a{color:var(--dim);cursor:pointer;text-decoration:none}.c-foot a:hover{color:var(--text)}
+@keyframes rowIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* 启动器浮层（演示“点一下就在启动器里试”和按下快捷键的效果，三个方案共用） */
+.launcher{position:absolute;left:50%;top:13%;width:640px;transform:translate(-50%,-8px);opacity:0;pointer-events:none;border-radius:20px;
+  background:var(--tint);backdrop-filter:blur(40px) saturate(160%);border:1px solid var(--line);box-shadow:0 28px 72px var(--shadow);color:var(--text);
+  transition:opacity .2s var(--ease),transform .2s var(--ease);z-index:5}
+.launcher.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.launcher .c-top .ph{color:var(--dim)}
+.launcher .tag{position:absolute;right:16px;top:-28px;font-size:12px;color:#fff;background:rgba(0,0,0,.55);padding:4px 10px;border-radius:8px}
+
+/* 样稿切换条：故意做得和设计不像 */
+.proto{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10;display:flex;align-items:center;gap:6px;
+  background:#111;color:#f5f5f5;border-radius:999px;padding:6px 8px;font:12.5px/1 system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.5);border:1px solid #444}
+.proto{white-space:nowrap}
+.proto button{white-space:nowrap;font:inherit;background:#2a2a2a;color:#fff;border:1px solid #444;border-radius:999px;height:28px;padding:0 10px;cursor:pointer}
+.proto button:hover{background:#3a3a3a}
+.proto button.on{background:#fde047;color:#111;border-color:#fde047}
+.proto .lbl{min-width:210px;text-align:center;font-weight:700}
+.proto .sep{width:1px;height:20px;background:#444;margin:0 4px}
+.proto-note{position:fixed;left:50%;bottom:58px;transform:translateX(-50%);z-index:10;font:12px system-ui;color:#fff;background:rgba(0,0,0,.55);padding:5px 12px;border-radius:8px;white-space:nowrap}
+.toast{position:fixed;right:20px;bottom:70px;z-index:10;background:#111;color:#fff;font:13px system-ui;padding:10px 14px;border-radius:10px;opacity:0;transform:translateY(6px);transition:.2s}
+.toast.on{opacity:1;transform:none}
+</style>
+</head>
+<body class="dark">
+<div class="desk"></div>
+<div id="win" class="win"></div>
+<div id="launcher" class="launcher"></div>
+<div class="proto-note">PROTOTYPE · 浏览器里 Alt+Space 会被 Windows 拦截：点键帽模拟，或“换一个快捷键”录一个浏览器收得到的组合 · ← → 切换方案</div>
+<div class="proto" id="proto"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+// ---------- 文案（中 / 英 / 荷） ----------
+const T = {
+ zh:{steps:["欢迎","快捷键","Everything","偏好","上手","完成"],next:"下一步",back:"上一步",cont:"继续",enter:"继续",
+  p0t:"选择界面语言",p0s:"之后可以在“设置 → 语言和区域”里更改。",sys:"跟随系统",
+  p1t:"打开 kitje 的快捷键",p1s:"在任何地方按下它，kitje 就会出现。",free:"可以使用",busy:"已被 PowerToys Run 占用",
+  try:"现在按一下试试",tried:"就是这样。以后随时按它打开 kitje。",
+  busyHelp:"在 PowerToys 里关掉 PowerToys Run（或改掉它的快捷键），再回来重试；也可以给 kitje 换一个快捷键。",
+  retry:"我已在那边解除，重试",change:"换一个快捷键",rec:"请按下新的组合键…",recEsc:"Esc 取消",
+  p2t:"用 Everything 搜文件",p2s:"kitje 借助免费的 Everything，瞬间搜到电脑上的任何文件。",
+  missing:"还没有安装 Everything",install:"安装 Everything（推荐）",installS:"通过 winget 安装 voidtools.Everything 1.4，约 2 MB",
+  skip:"不用 Everything",skipS:"应用、窗口和计算照常可用，只是搜不到文件。",
+  ph:{prep:"正在准备…",dl:"正在下载",uac:"请在 Windows 弹出的窗口中点“是”",inst:"正在安装…",start:"正在启动 Everything…",done:"Everything 已就绪",error:"winget 安装失败"},
+  dlpage:"打开下载页",alpha:"kitje 暂不支持 1.5 alpha，请改用 1.4",to14:"改用 1.4",ready:"Everything 已就绪",readyS:"1.4.1.1026 · 已索引 1,284,331 个文件",
+  checks:["已安装","版本","正在运行","能连上","索引就绪"],
+  p3t:"偏好",p3s:"随时可以在设置里改。",auto:"开机启动 kitje",autoS:"登录 Windows 后在后台待命",
+  dict:"词典",dictS:"输入 d 加单词时，把这个单词发给有道词典查询。",fx:"汇率",fxS:"换算货币时下载当天汇率；你输入的金额不会被发送。",
+  p4t:"试一试",p4s:"点一下，就在 kitje 里打开。",tryIt:"试一试",
+  ex:{chrome:"打开应用",wx:"拼音首字母找到“微信”","12*3":"直接算",dapple:"查单词","> ipconfig":"运行命令"},
+  res:{chrome:["Google Chrome","应用"],wx:["微信","应用 · 拼音首字母"],"12*3":["= 36","按 Enter 复制"],dapple:["apple","n. 苹果；苹果树"],"> ipconfig":["运行 ipconfig","命令提示符"]},
+  p5t:"准备好了",p5s:"随时按下面的快捷键打开 kitje",start:"开始使用",tray:"想再看一遍？托盘图标菜单里有“欢迎向导…”。",
+  sel:"选择",ok:"确认",step:"欢迎向导",search:"搜索应用、文件、命令，或输入算式",nowKitje:"按下快捷键后，就是这个"},
+ en:{steps:["Welcome","Shortcut","Everything","Preferences","Try it","Done"],next:"Next",back:"Back",cont:"Continue",enter:"continue",
+  p0t:"Choose your language",p0s:"You can change this later in Settings → Language & region.",sys:"System",
+  p1t:"Your shortcut to open kitje",p1s:"Press it anywhere and kitje appears.",free:"Available",busy:"Used by PowerToys Run",
+  try:"Try pressing it now",tried:"That's it. Press it any time to open kitje.",
+  busyHelp:"Turn off PowerToys Run in PowerToys (or change its shortcut), then retry — or pick another shortcut for kitje.",
+  retry:"I've freed it, retry",change:"Use another shortcut",rec:"Press the new key combination…",recEsc:"Esc to cancel",
+  p2t:"Find files with Everything",p2s:"kitje uses the free Everything app to find any file on your PC instantly.",
+  missing:"Everything isn't installed",install:"Install Everything (recommended)",installS:"Installs voidtools.Everything 1.4 with winget, about 2 MB",
+  skip:"Continue without Everything",skipS:"Apps, windows and calculations still work; only file search is off.",
+  ph:{prep:"Preparing…",dl:"Downloading",uac:"Click “Yes” in the Windows prompt",inst:"Installing…",start:"Starting Everything…",done:"Everything is ready",error:"winget couldn't install it"},
+  dlpage:"Open download page",alpha:"kitje doesn't support 1.5 alpha yet. Please use 1.4.",to14:"Switch to 1.4",ready:"Everything is ready",readyS:"1.4.1.1026 · 1,284,331 files indexed",
+  checks:["Installed","Version","Running","Connected","Index ready"],
+  p3t:"Preferences",p3s:"You can change these any time in Settings.",auto:"Start kitje when I sign in",autoS:"Waits in the background after you sign in",
+  dict:"Dictionary",dictS:"When you type d + a word, that word is sent to Youdao Dictionary.",fx:"Exchange rates",fxS:"Downloads today's rates when you convert currency; your amounts are never sent.",
+  p4t:"Give it a try",p4s:"Click one to try it in kitje.",tryIt:"Try",
+  ex:{chrome:"Open an app","12*3":"Calculate",dapple:"Look up a word","> ipconfig":"Run a command"},
+  res:{chrome:["Google Chrome","App"],"12*3":["= 36","Enter to copy"],dapple:["apple","n. 苹果"],"> ipconfig":["Run ipconfig","Command Prompt"]},
+  p5t:"You're all set",p5s:"Press this shortcut any time to open kitje",start:"Start using kitje",tray:"Want to see this again? It's in the tray icon menu.",
+  sel:"select",ok:"confirm",step:"Welcome guide",search:"Search apps, files, commands, or type a sum",nowKitje:"This is what the shortcut opens"},
+ nl:{steps:["Welkom","Sneltoets","Everything","Voorkeuren","Uitproberen","Klaar"],next:"Volgende",back:"Vorige",cont:"Doorgaan",enter:"doorgaan",
+  p0t:"Kies je taal",p0s:"Je kunt dit later wijzigen via Instellingen → Taal en regio.",sys:"Systeem",
+  p1t:"Je sneltoets om kitje te openen",p1s:"Druk er overal op en kitje verschijnt.",free:"Beschikbaar",busy:"In gebruik door PowerToys Run",
+  try:"Probeer hem nu",tried:"Zo werkt het. Druk erop om kitje te openen.",
+  busyHelp:"Zet PowerToys Run uit in PowerToys (of wijzig daar de sneltoets) en probeer opnieuw, of kies een andere sneltoets voor kitje.",
+  retry:"Vrijgemaakt, opnieuw proberen",change:"Andere sneltoets",rec:"Druk op de nieuwe toetscombinatie…",recEsc:"Esc om te annuleren",
+  p2t:"Bestanden zoeken met Everything",p2s:"kitje gebruikt de gratis app Everything om elk bestand op je pc direct te vinden.",
+  missing:"Everything is niet geïnstalleerd",install:"Everything installeren (aanbevolen)",installS:"Installeert voidtools.Everything 1.4 via winget, ongeveer 2 MB",
+  skip:"Doorgaan zonder Everything",skipS:"Apps, vensters en berekeningen werken gewoon; alleen bestanden zoeken niet.",
+  ph:{prep:"Voorbereiden…",dl:"Downloaden",uac:"Klik op ‘Ja’ in het Windows-venster",inst:"Installeren…",start:"Everything starten…",done:"Everything is klaar",error:"winget kon het niet installeren"},
+  dlpage:"Downloadpagina openen",alpha:"kitje ondersteunt 1.5 alpha nog niet. Gebruik 1.4.",to14:"Overstappen op 1.4",ready:"Everything is klaar",readyS:"1.4.1.1026 · 1.284.331 bestanden geïndexeerd",
+  checks:["Geïnstalleerd","Versie","Actief","Verbonden","Index klaar"],
+  p3t:"Voorkeuren",p3s:"Je kunt dit altijd wijzigen in Instellingen.",auto:"kitje starten bij aanmelden",autoS:"Wacht op de achtergrond na het aanmelden",
+  dict:"Woordenboek",dictS:"Als je d + een woord typt, gaat dat woord naar Youdao Dictionary.",fx:"Wisselkoersen",fxS:"Downloadt de koersen van vandaag bij het omrekenen; je bedragen worden nooit verstuurd.",
+  p4t:"Probeer het eens",p4s:"Klik om het in kitje te proberen.",tryIt:"Probeer",
+  ex:{chrome:"Een app openen","12*3":"Rekenen",dapple:"Een woord opzoeken","> ipconfig":"Een opdracht uitvoeren"},
+  res:{chrome:["Google Chrome","App"],"12*3":["= 36","Enter om te kopiëren"],dapple:["apple","n. 苹果"],"> ipconfig":["ipconfig uitvoeren","Opdrachtprompt"]},
+  p5t:"Je bent klaar",p5s:"Druk op deze sneltoets om kitje te openen",start:"Aan de slag",tray:"Nog eens bekijken? Je vindt deze gids in het menu van het systeemvakpictogram.",
+  sel:"kiezen",ok:"bevestigen",step:"Welkomstgids",search:"Zoek apps, bestanden, opdrachten of typ een som",nowKitje:"Dit opent de sneltoets"},
+};
+const LANGS=[["zh","中文（简体）"],["en","English"],["nl","Nederlands"]];
+const GREET=["你好","Hello","Hallo","Bonjour","こんにちは","Hola","안녕하세요","Ciao","Olá","Hej","Привет","Merhaba"];
+const VARIANTS={A:"居中卡片 · 560×460",B:"侧栏步骤 · 760×480",C:"像启动器 · 640 宽，高度随内容",D:"A 的框架 + C 的点子 · 560×460"};
+const HELLO={zh:"你好",en:"Hello",nl:"Hallo"};
+const LNAME={zh:{zh:"简体中文",en:"英语",nl:"荷兰语"},en:{zh:"Chinese (Simplified)",en:"English",nl:"Dutch"},nl:{zh:"Chinees (vereenvoudigd)",en:"Engels",nl:"Nederlands"}};
+
+// ---------- 状态 ----------
+const qs=new URLSearchParams(location.search);
+const S={v:qs.get("variant")||"D",theme:"dark",page:0,lang:"zh",sysLang:"zh",preview:null,reveal:false,
+  hk:"free",hotkey:"Alt+Space",tried:false,rec:false,recLive:"",
+  ev:"missing",run:null,
+  prefs:{auto:true,dict:true,fx:true},sel:0};
+const t=k=>T[S.lang][k]??T.en[k]??k;
+const g=c=>`<i class="ic">&#x${c};</i>`;
+const $=s=>document.querySelector(s);
+const hkBusy=()=>S.hk==="busy"&&S.hotkey==="Alt+Space";
+const caps=(cls="kc")=>S.hotkey.split("+").map(k=>`<span class="${cls}" data-cap="${k}" data-act="sim">${k}</span>`).join('<span class="plus">+</span>');
+const sw=on=>`<span class="sw ${on?"on":""}"><i></i></span>`;
+const tile=(c,col)=>`<span class="tile" style="--c:${col}">${g(c)}</span>`;
+const EVTILE="#E8730C";
+function examples(){const l=["chrome"];if(S.lang==="zh")l.push("wx");l.push("12*3");if(S.prefs.dict)l.push("dapple");l.push("> ipconfig");return l.slice(0,4)}
+const exLabel=k=>k==="dapple"?"d apple":k;
+const exTile={chrome:["E71D","#3B82F6"],wx:["E8BD","#22A559"],"12*3":["E8EF","#8E8E93"],dapple:["E82D","#AF52DE"],"> ipconfig":["E756","#3A3A3C"]};
+
+// ---------- 通用：翻页、重绘 ----------
+let host=null;
+function anim(el,frames,opts){return el.animate(frames,Object.assign({easing:"cubic-bezier(.215,.61,.355,1)",fill:"both"},opts))}
+function swap(html,kind,dir){
+  const nu=document.createElement("div");nu.className=host.dataset.pg||"";nu.innerHTML=html;
+  const old=host.firstElementChild;
+  if(!kind||!old){host.replaceChildren(nu);return nu}
+  if(kind==="slide"){ // A：左右滑动 + 淡入淡出，方向跟随前进/后退
+    host.appendChild(nu);
+    anim(old,[{opacity:1,transform:"none"},{opacity:0,transform:`translateX(${-36*dir}px)`}],{duration:180}).onfinish=()=>old.remove();
+    anim(nu,[{opacity:0,transform:`translateX(${36*dir}px)`},{opacity:1,transform:"none"}],{duration:260,delay:40});
+  }else if(kind==="rise"){ // B：旧页淡出，新页上浮 8px 淡入
+    host.appendChild(nu);
+    anim(old,[{opacity:1},{opacity:0}],{duration:120}).onfinish=()=>old.remove();
+    anim(nu,[{opacity:0,transform:"translateY(10px)"},{opacity:1,transform:"none"}],{duration:220,delay:70});
+  }else if(kind==="height"){ // C：窗口高度平滑变化，行依次出现
+    const h0=host.offsetHeight;host.replaceChildren(nu);const h1=host.offsetHeight;
+    anim(host,[{height:h0+"px"},{height:h1+"px"}],{duration:240,fill:"none"});
+    nu.querySelectorAll(".row,.c-note").forEach((r,i)=>anim(r,[{opacity:0,transform:"translateY(6px)"},{opacity:1,transform:"none"}],{duration:220,delay:40+i*35}));
+  }
+  return nu;
+}
+function render(kind,dir=1){
+  const w=$("#win");
+  if(!host||w.dataset.v!==S.v){ // 换方案：重建窗口骨架
+    w.dataset.v=S.v;w.className="win v"+S.v.toLowerCase();w.innerHTML=SHELL[S.v]();
+    host=w.querySelector("[data-host]");kind=null;
+  }
+  CHROME[S.v]();
+  const nu=swap(PAGE[S.v][S.page](),kind,dir);
+  if(S.v==="C"){const rows=[...nu.querySelectorAll(".row:not(.static)")];const d=rows.findIndex(r=>r.dataset.def);if(kind!==null||S.sel>=rows.length)S.sel=Math.max(0,d);markSel()}
+  startGreet();
+  renderProto();
+}
+const rerender=()=>render(null);
+function go(d){const p=S.page+d;if(p<0||p>5)return;if(S.run&&!["done","error"].includes(S.run.phase))return;S.page=p;S.rec=false;
+  render(S.v==="A"||S.v==="D"?"slide":S.v==="B"?"rise":"height",d)}
+
+// ---------- 问候轮播 ----------
+let gTok=0,gi=0;
+function startGreet(){
+  const tok=++gTok,el=document.querySelector("[data-greet]");if(!el)return;
+  let n=0;const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  const reveal=()=>{if(!S.reveal){S.reveal=true;document.querySelector(".a-p0")?.classList.add("reveal");if(S.v==="A"||S.v==="D")CHROME.A();else render(S.v==="C"?"height":null)}};
+  if(S.v==="D"){ // 先按系统语言起头，把三句问候过一遍，回到系统语言，再出列表；之后问候跟着列表走
+    if(S.reveal){setGreet(S.preview||S.lang);return}
+    const order=[S.sysLang,...["zh","en","nl"].filter(k=>k!==S.sysLang),S.sysLang];
+    (async()=>{for(let k=0;k<order.length;k++){if(tok!==gTok)return;await setGreet(order[k],k===0);await wait(k===order.length-1?300:1100)}
+      if(tok===gTok)reveal()})();
+    return}
+  if(S.v==="C"){ // 打字机：在“搜索框”里打出问候、删掉、再打下一个
+    (async()=>{for(;;){const w=GREET[gi++%GREET.length];n++;
+      for(let k=1;k<=w.length;k++){if(tok!==gTok)return;el.textContent=w.slice(0,k);await wait(90)}
+      await wait(1100);if(tok!==gTok)return;if(n===2)reveal();if(tok!==gTok)return;
+      for(let k=w.length;k>=0;k--){if(tok!==gTok)return;el.textContent=w.slice(0,k);await wait(35)}
+      await wait(200)}})();
+    return}
+  (async()=>{for(;;){const w=GREET[gi++%GREET.length];n++;if(tok!==gTok)return;el.textContent=w;
+    if(S.v==="A")await anim(el,[{opacity:0,transform:"translateY(14px)"},{opacity:1,transform:"none"}],{duration:380}).finished;
+    else await anim(el,[{opacity:0,letterSpacing:"4px"},{opacity:1,letterSpacing:"-1px"}],{duration:420}).finished;
+    await wait(S.reveal?1500:1000);if(tok!==gTok)return;if(n===3)reveal();
+    const e2=document.querySelector("[data-greet]");if(!e2)return;
+    await anim(e2,[{opacity:1,transform:"none"},{opacity:0,transform:S.v==="A"?"translateY(-14px)":"none"}],{duration:260}).finished}})();
+}
+
+// ---------- 快捷键：按一下试试 / 录新快捷键 ----------
+let shownGreet=null;
+async function setGreet(k,first){const el=document.querySelector("[data-greet]");if(!el)return;const w=HELLO[k];
+  if(shownGreet===w&&el.textContent===w)return;
+  if(el.textContent&&!first)await anim(el,[{opacity:1,transform:"none"},{opacity:0,transform:"translateY(-12px)"}],{duration:160}).finished;
+  el.textContent=w;shownGreet=w;await anim(el,[{opacity:0,transform:"translateY(12px)"},{opacity:1,transform:"none"}],{duration:300}).finished}
+function pressed(){
+  S.tried=true;document.querySelectorAll("[data-cap]").forEach(c=>{c.classList.remove("down");c.classList.add("ok")});
+  if(S.v==="A"||S.v==="D"){const p=document.querySelector(".pulse");if(p){anim(p,[{opacity:.7,transform:"translate(-50%,-50%) scale(.9)"},{opacity:0,transform:"translate(-50%,-50%) scale(1.45)"}],{duration:650})}
+    const st=document.querySelector("[data-hkstatus]");if(st){st.innerHTML=`<span class="chip ok">${g("E73E")} ${t("tried")}</span>`;anim(st,[{opacity:0,transform:"translateY(4px)"},{opacity:1,transform:"none"}],{duration:250})}}
+  if(S.v==="B"){const b=document.querySelector(".trybox");if(b){b.classList.add("ok");b.innerHTML=`${g("E73E")} ${t("tried")}`}}
+  if(S.v==="C")showLauncher("",null,t("nowKitje"));
+  if(S.v==="D")setTimeout(()=>showLauncher("",null,t("nowKitje")),450);
+}
+function comboOf(e){const m=[];if(e.ctrlKey)m.push("Ctrl");if(e.altKey)m.push("Alt");if(e.shiftKey)m.push("Shift");if(e.metaKey)m.push("Win");
+  const k=e.code==="Space"?"Space":["Control","Alt","Shift","Meta"].includes(e.key)?null:e.key.length===1?e.key.toUpperCase():e.key;
+  return{m,k,s:[...m,k].filter(Boolean).join("+")}}
+function capDown(e,down){document.querySelectorAll("[data-cap]").forEach(c=>{const n=c.dataset.cap;
+  const hit=(n==="Alt"&&e.key==="Alt")||(n==="Ctrl"&&e.key==="Control")||(n==="Shift"&&e.key==="Shift")||(n==="Win"&&e.key==="Meta")||(n==="Space"&&e.code==="Space")||(n.length===1&&e.key.toUpperCase()===n);
+  if(hit)c.classList.toggle("down",down)})}
+
+// ---------- Everything 安装模拟 ----------
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function install(){
+  if(S.run&&S.run.phase!=="error")return;
+  const fail=S.ev==="fail";S.run={phase:"prep",pct:0};rerender();await wait(700);
+  S.run.phase="dl";rerender();for(let p=0;p<=100;p+=3){S.run.pct=p;tick();await wait(70)}
+  S.run.phase="uac";rerender();await wait(1800);
+  S.run.phase="inst";rerender();await wait(fail?1300:1900);
+  if(fail){S.run.phase="error";rerender();return}
+  S.run.phase="start";rerender();await wait(900);
+  S.ev="ok";S.run={phase:"done",pct:100};rerender();
+}
+function tick(){const r=S.run;if(!r)return;
+  document.querySelectorAll("[data-pct]").forEach(el=>{
+    if(el.tagName==="circle"){el.style.strokeDashoffset=String(289*(1-r.pct/100))}else el.style.width=r.pct+"%"});
+  document.querySelectorAll("[data-pcttxt]").forEach(el=>el.textContent=r.pct+"%")}
+const running=()=>S.run&&!["done","error"].includes(S.run.phase);
+function phaseLine(){const r=S.run;return r?`${t("ph")[r.phase]}${r.phase==="dl"?` <span data-pcttxt>${r.pct}%</span>`:""}`:""}
+
+// ---------- 主按钮（Enter） ----------
+function primary(){
+  if($("#launcher").classList.contains("on")){hideLauncher();return}
+  if(S.v==="C"){const rows=[...document.querySelectorAll(".c-host .row:not(.static)")];rows[S.sel]?.click();return}
+  if(S.page===0){if(!S.reveal){S.reveal=true;rerender()}else go(1);return}
+  if(S.page===2&&(S.ev==="missing"||S.ev==="fail"||S.ev==="alpha")){install();return}
+  if(S.page===5){startUsing();return}
+  go(1);
+}
+function startUsing(){$("#win").classList.add("gone");showLauncher("",null,null,true);toast("样稿：向导关闭，启动器打开。点底栏“重来”再看一遍。")}
+
+// ---------- 启动器浮层 ----------
+let lTimer;
+function showLauncher(q,res,tag,stay){
+  const L=$("#launcher");clearTimeout(lTimer);
+  const r=res?`<div class="c-host" style="padding:6px 0 8px"><div class="row sel"><span class="tile" style="--c:${res[2]}">${g(res[3])}</span><div class="fill"><div class="t">${res[0]}</div><div class="s">${res[1]}</div></div><span class="rt"><span class="kbd">Enter</span></span></div></div>`:"";
+  L.innerHTML=`${tag?`<div class="tag">${tag}</div>`:""}<div class="c-top">${g("E721")}<div class="c-q"><span data-lq></span><span class="caret"></span>${q?"":`<span class="ph">${t("search")}</span>`}</div></div>${r?'<div class="c-prog"></div>'+r:""}`;
+  L.classList.add("on");
+  if(q){const el=L.querySelector("[data-lq]");let k=0;const ty=setInterval(()=>{el.textContent=q.slice(0,++k);if(k>=q.length)clearInterval(ty)},55)}
+  if(!stay)lTimer=setTimeout(hideLauncher,2600);
+}
+function hideLauncher(){$("#launcher").classList.remove("on")}
+function tryEx(k){const r=t("res")[k],ti=exTile[k];showLauncher(exLabel(k),[r[0],r[1],ti[1],ti[0]])}
+let tT;function toast(s){const e=$("#toast");e.textContent=s;e.classList.add("on");clearTimeout(tT);tT=setTimeout(()=>e.classList.remove("on"),3200)}
+
+// ---------- 共用的局部片段 ----------
+function hkStatusChip(){return hkBusy()?`<span class="chip warn">${g("E7BA")} ${t("busy")}</span>`:`<span class="chip ok">${g("E73E")} ${t("free")}</span>`}
+function recHtml(){return `<span class="chip info"><span class="spin"></span> ${S.recLive||t("rec")}</span> <span class="dim" style="font-size:12px">${t("recEsc")}</span>`}
+function checks(){ // 和“Everything 排查”同一套检查项
+  const st=S.ev==="ok"?[1,1,1,1,1]:S.ev==="alpha"?[1,0,2,2,2]:[0,2,2,2,2];
+  const val=S.ev==="ok"?["","1.4.1.1026","","",""]:S.ev==="alpha"?["","1.5.0.1384a","","",""]:["","","","",""];
+  return t("checks").map((c,i)=>{const s=st[i];const run=running();
+    const mk=run&&s!==1?`<span class="mark"><span class="spin"></span></span>`:s===1?`<span class="mark ok">${g("E73E")}</span>`:s===0?`<span class="mark bad">${g("E711")}</span>`:`<span class="mark na">—</span>`;
+    return `<div class="grow" style="min-height:40px;padding:8px 16px">${mk}<div class="fill t">${c}</div><span class="dim" style="font-size:12.5px">${val[i]}</span></div>`}).join("");
+}
+
+// ================= 方案 A：居中卡片 =================
+const SHELL={},CHROME={},PAGE={};
+SHELL.A=()=>`<div class="a-host" data-host data-pg="a-pg"></div>
+  <div class="a-foot"><div class="a-side" data-back></div><div class="a-dots">${"<i></i>".repeat(6)}</div><div class="a-side r" data-pri></div></div>`;
+CHROME.A=()=>{
+  document.querySelectorAll(".a-dots i").forEach((d,i)=>d.className=i===S.page?"on":i<S.page?"done":"");
+  $("[data-back]").innerHTML=S.page>0?`<button class="btn ghost" data-act="back">${g("E72B")} ${t("back")}</button>`:"";
+  let lbl=t("next"),dis=false;
+  if(S.page===0){lbl=t("cont");dis=!S.reveal}
+  if(S.page===2){if(running()){lbl=t("ph")[S.run.phase].replace("…","")+"…";dis=true}else if(S.ev==="missing"||S.ev==="fail")lbl=S.run?.phase==="error"?t("dlpage"):t("install");else if(S.ev==="alpha")lbl=t("to14")}
+  if(S.page===5)lbl=t("start");
+  const act=S.page===2&&S.run?.phase==="error"?"dlpage":"pri";
+  $("[data-pri]").innerHTML=`<button class="btn pri" data-act="${act}" ${dis?"disabled":""}>${lbl} ${S.page<5&&!(S.page===2&&S.ev!=="ok")?g("E72A"):""}</button>`;
+};
+PAGE.A=[
+ ()=>`<div class="a-p0 ${S.reveal?"reveal":""}" style="display:flex;flex-direction:column;align-items:center">
+    <div class="greet" data-greet></div>
+    <div class="pick"><div class="dim" style="font-size:13px">${t("p0t")}</div>
+      <div class="seg">${LANGS.map(([k,n])=>`<button class="${S.lang===k?"on":""}" data-act="lang:${k}">${n}</button>`).join("")}</div>
+      <div class="dim" style="font-size:12px">${t("p0s")}</div></div></div>`,
+ ()=>`<div class="dim" style="font-size:13px;margin-bottom:22px">${t("p1t")}</div>
+    <div style="position:relative;padding:10px"><div class="pulse"></div><div class="caps">${caps()}</div></div>
+    <div style="margin-top:22px;min-height:84px;display:flex;flex-direction:column;align-items:center;gap:12px" data-hkstatus>
+      ${S.rec?recHtml():hkBusy()?`${hkStatusChip()}<p class="dim" style="font-size:13px;max-width:420px;line-height:1.5">${t("busyHelp")}</p>
+        <div style="display:flex;gap:8px"><button class="btn" data-act="retry">${g("E72C")} ${t("retry")}</button><button class="btn ghost" data-act="change">${t("change")}</button></div>`
+      :S.tried?`<span class="chip ok">${g("E73E")} ${t("tried")}</span><button class="btn ghost" data-act="change" style="height:28px;font-size:12.5px">${t("change")}</button>`
+      :`${hkStatusChip()}<p class="dim" style="font-size:13.5px">${t("try")} ↑</p>`}</div>`,
+ ()=>{const r=S.run,ind=r&&r.phase!=="dl"&&r.phase!=="done"&&r.phase!=="error";
+   return `<div class="ringwrap ${ind?"indet":""}">
+      <svg viewBox="0 0 104 104"><circle cx="52" cy="52" r="46" fill="none" stroke="var(--keybg)" stroke-width="4"/>
+      ${r?`<circle data-pct cx="52" cy="52" r="46" fill="none" stroke="${r.phase==="error"?"var(--danger)":r.phase==="done"?"var(--ok)":"var(--accent)"}" stroke-width="4" stroke-linecap="round" stroke-dasharray="289" style="stroke-dashoffset:${ind?210:289*(1-r.pct/100)};transition:stroke-dashoffset .12s linear"/>`:""}</svg>
+      ${tile("E721",EVTILE)}${S.ev==="ok"?`<span style="position:absolute;right:6px;bottom:6px;width:26px;height:26px;border-radius:13px;background:var(--ok);color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;box-shadow:0 0 0 3px var(--tint)">${g("E73E")}</span>`:""}</div>
+    <h1>${t("p2t")}</h1><p class="dim" style="font-size:13.5px;margin-top:8px;max-width:400px;line-height:1.5">${t("p2s")}</p>
+    <div style="margin-top:18px;min-height:60px;display:flex;flex-direction:column;align-items:center;gap:8px">
+     ${r&&r.phase!=="done"?`<span class="${r.phase==="error"?"chip bad":r.phase==="uac"?"chip warn":"dim"}" style="font-size:13.5px">${r.phase==="uac"?g("EA18")+" ":""}${phaseLine()}</span>`
+      :S.ev==="ok"?`<span class="chip ok">${g("E73E")} ${t("ready")}</span><span class="dim" style="font-size:12px">${t("readyS")}</span>`
+      :S.ev==="alpha"?`<span class="chip warn">${g("E7BA")} ${t("alpha")}</span>`:`<span class="chip bad">${t("missing")}</span>`}
+     ${S.ev!=="ok"&&!running()?`<button class="btn ghost" data-act="skip" style="font-size:13px">${t("skip")}</button>`:""}</div>`},
+ ()=>`<h1>${t("p3t")}</h1><p class="dim" style="font-size:13.5px;margin:6px 0 20px">${t("p3s")}</p>
+    <div class="group" style="width:460px;text-align:left">${prefRows()}</div>`,
+ ()=>`<h1>${t("p4t")}</h1><p class="dim" style="font-size:13.5px;margin-top:6px">${t("p4s")}</p>
+    <div class="ex">${examples().map(k=>`<div class="exc" data-act="ex:${k}"><code>${exLabel(k)}</code><div>${t("ex")[k]}</div></div>`).join("")}</div>`,
+ ()=>`<svg class="check" viewBox="0 0 76 76"><circle cx="38" cy="38" r="35"/><path d="M24 39 l9 9 l19 -20"/></svg>
+    <h1>${t("p5t")}</h1><p class="dim" style="font-size:13.5px;margin:8px 0 18px">${t("p5s")}</p>
+    <div class="caps">${caps("kc sm")}</div><p class="dim" style="font-size:12px;margin-top:26px">${t("tray")}</p>`,
+];
+function prefRows(){return [["auto","E7E8","#5E5CE6"],["dict","E82D","#AF52DE"],["fx","E8C7","#34C759"]].map(([k,ic,c])=>
+  `<div class="grow click" data-act="pref:${k}">${tile(ic,c)}<div class="fill"><div class="t">${t(k)}</div><div class="s">${t(k+"S")}</div></div>${sw(S.prefs[k])}</div>`).join("")}
+
+// ================= 方案 D：A 的框架 + C 的语言列表、启动器演示 =================
+SHELL.D=()=>SHELL.A();CHROME.D=()=>CHROME.A();
+PAGE.D=[()=>`<div class="a-p0 ${S.reveal?"reveal":""}" style="display:flex;flex-direction:column;align-items:center">
+    <div class="greet" data-greet>${S.reveal?(shownGreet||""):""}</div>
+    <div class="pick"><div class="dim" style="font-size:13px">${t("p0t")}</div>
+      <div class="d-list">${LANGS.map(([k,n])=>`<div class="lrow ${S.lang===k?"sel":""}" data-act="lang:${k}" data-lang="${k}">
+        <span class="ck">${S.lang===k?g("E73E"):""}</span><div style="flex:1"><div class="t">${n}</div>${k!==S.lang?`<div class="s">${LNAME[S.lang][k]}</div>`:""}</div>
+        ${k===S.sysLang?`<span class="kbd">${t("sys")}</span>`:""}</div>`).join("")}</div>
+      <div class="dim" style="font-size:12px">${t("p0s")}</div></div></div>`,...PAGE.A.slice(1)];
+
+// ================= 方案 B：侧栏步骤 =================
+SHELL.B=()=>`<div class="b-rail"><div class="b-logo">${tile("E721","var(--accent)")} kitje</div>
+    <div class="b-steps"><div class="b-hl"></div><div data-steps></div></div><div class="note" data-railnote></div></div>
+  <div class="b-main"><div class="b-host" data-host data-pg="b-pg"></div>
+    <div class="b-foot"><span class="dim" style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="kbd">Enter</span> <span data-enter></span></span>
+      <div style="display:flex;gap:8px" data-btns></div></div></div>`;
+CHROME.B=()=>{
+  $("[data-steps]").innerHTML=t("steps").map((s,i)=>`<div class="b-step ${i===S.page?"on":""} ${i<S.page?"done":""}"><span class="n">${i<S.page?g("E73E"):i+1}</span>${s}</div>`).join("");
+  $(".b-hl").style.top=S.page*38+"px";
+  $("[data-railnote]").textContent=t("tray");$("[data-enter]").textContent=t("enter");
+  let lbl=t("next"),dis=false,act="pri";
+  if(S.page===0)lbl=t("cont");
+  if(S.page===2){if(running()){lbl="…";dis=true}else if(S.run?.phase==="error"){lbl=t("dlpage");act="dlpage"}else if(S.ev==="missing"||S.ev==="fail")lbl=t("install");else if(S.ev==="alpha")lbl=t("to14")}
+  if(S.page===5)lbl=t("start");
+  $("[data-btns]").innerHTML=`${S.page>0?`<button class="btn" data-act="back">${t("back")}</button>`:""}<button class="btn pri" data-act="${act}" ${dis?"disabled":""}>${lbl}</button>`;
+};
+PAGE.B=[
+ ()=>`<div class="b-greet" data-greet></div>
+    <div><div style="font-size:14px;font-weight:600;margin-bottom:10px">${t("p0t")}</div>
+    <div class="group">${LANGS.map(([k,n])=>`<div class="grow click" data-act="lang:${k}" style="min-height:44px"><span class="radio ${S.lang===k?"on":""}"></span><div class="fill t">${n}</div>${k===S.sysLang?`<span class="chip info" style="height:20px;font-size:11px">${t("sys")}</span>`:""}</div>`).join("")}</div>
+    <p class="dim" style="font-size:12px;margin-top:10px">${t("p0s")}</p></div>`,
+ ()=>`<h1>${t("p1t")}</h1><p class="sub">${t("p1s")}</p>
+    <div class="group"><div class="grow" style="min-height:76px"><div class="caps">${caps("kc sm")}</div><div class="fill"></div>${S.rec?recHtml():hkStatusChip()}</div></div>
+    ${hkBusy()&&!S.rec?`<div class="infobar"><div>${t("busyHelp")}</div><div style="display:flex;gap:8px"><button class="btn" data-act="retry">${g("E72C")} ${t("retry")}</button><button class="btn" data-act="change">${t("change")}</button></div></div>`
+     :S.rec?"":`<div class="trybox ${S.tried?"ok":""}">${S.tried?`${g("E73E")} ${t("tried")}`:`${t("try")} · ${S.hotkey.replace("+"," + ")}`}</div>
+      <div><button class="btn ghost" data-act="change" style="font-size:12.5px;height:28px;padding:0 8px">${t("change")}</button></div>`}`,
+ ()=>`<h1>${t("p2t")}</h1><p class="sub">${t("p2s")}</p>
+    <div class="group">${checks()}</div>
+    ${S.run&&S.run.phase!=="done"?`<div style="display:flex;flex-direction:column;gap:8px"><div class="bar ${S.run.phase==="dl"?"":S.run.phase==="error"?"":"indet"}"><b data-pct style="width:${S.run.pct}%;${S.run.phase==="error"?"background:var(--danger)":""}"></b></div>
+      <span style="font-size:13px" class="${S.run.phase==="error"?"chip bad":S.run.phase==="uac"?"chip warn":"dim"}">${S.run.phase==="uac"?g("EA18")+" ":""}${phaseLine()}</span></div>`
+     :S.ev==="alpha"?`<div class="infobar">${t("alpha")}</div>`
+     :S.ev!=="ok"?`<div style="display:flex;align-items:center;gap:12px"><span class="dim" style="font-size:12.5px;flex:1">${t("installS")}</span><button class="btn ghost" data-act="skip" style="font-size:13px">${t("skip")}</button></div>`:""}`,
+ ()=>`<h1>${t("p3t")}</h1><p class="sub">${t("p3s")}</p><div class="group">${prefRows()}</div>`,
+ ()=>`<h1>${t("p4t")}</h1><p class="sub">${t("p4s")}</p>
+    <div class="group">${examples().map(k=>`<div class="grow click" data-act="ex:${k}" style="min-height:48px">${tile(exTile[k][0],exTile[k][1])}<div class="fill"><div class="t" style="font-family:'Cascadia Code',Consolas,monospace;font-weight:600">${exLabel(k)}</div><div class="s">${t("ex")[k]}</div></div><span class="dim" style="font-size:12.5px">${t("tryIt")} ${g("E76C")}</span></div>`).join("")}</div>`,
+ ()=>`<div style="margin:auto 0;display:flex;flex-direction:column;gap:14px;padding-bottom:30px">
+    <svg class="check" viewBox="0 0 76 76" style="width:56px;height:56px;margin:0"><circle cx="38" cy="38" r="35"/><path d="M24 39 l9 9 l19 -20"/></svg>
+    <h1 style="font-size:30px">${t("p5t")}</h1><p class="dim" style="font-size:14px">${t("p5s")}</p><div class="caps">${caps()}</div></div>`,
+];
+
+// ================= 方案 C：像启动器 =================
+SHELL.C=()=>`<div class="c-top" data-top></div><div class="c-prog"><b></b></div><div class="c-host" data-host data-pg="c-pg"></div>
+  <div class="c-foot"><span data-cfl></span><span class="hints" data-cfr></span></div>`;
+CHROME.C=()=>{
+  const top=[g("E774"),g("E765"),g("E721"),g("E713"),g("E768"),g("E73E")][S.page];
+  const q=S.page===0?`<span data-greet></span><span class="caret"></span>`:[null,t("p1t"),t("p2t"),t("p3t"),t("p4t"),t("p5t")][S.page];
+  $("[data-top]").innerHTML=`${top}<div class="c-q">${q}</div><span class="dim" style="font-size:12px">${S.page+1} / 6</span>`;
+  $(".c-prog b").style.width=((S.page+1)/6*100)+"%";
+  $("[data-cfl]").innerHTML=S.page>0?`<a data-act="back">${g("E72B")} ${t("back")}</a>`:`kitje · ${t("step")}`;
+  $("[data-cfr]").innerHTML=`<span><span class="kbd">↑</span> <span class="kbd">↓</span> ${t("sel")}</span><span><span class="kbd">Enter</span> ${t("ok")}</span>`;
+};
+const crow=(o)=>`<div class="row ${o.static?"static":""}" ${o.act?`data-act="${o.act}"`:""} ${o.def?"data-def=1":""}>${o.fill!==undefined?`<span class="pfill ${o.indet?"indet":""}" ${o.indet?"":"data-pct"} style="width:${o.fill}%"></span>`:""}
+  ${o.tile||""}<div class="fill"><div class="t">${o.t}</div>${o.s?`<div class="s">${o.s}</div>`:""}</div><span class="rt">${o.rt||""}</span></div>`;
+const nextRow=(def=true,label)=>crow({act:"next",def,tile:tile("E72A","var(--accent)"),t:label||t("next"),rt:`<span class="kbd">Enter</span>`});
+PAGE.C=[
+ ()=>S.reveal?LANGS.map(([k,n])=>crow({act:"langgo:"+k,def:S.lang===k,tile:`<span class="tile" style="--c:#5E5CE6;font-size:12px;font-weight:700">${k.toUpperCase()}</span>`,t:n,rt:k===S.sysLang?`<span class="kbd">${t("sys")}</span>`:""})).join("")+`<div class="c-note">${t("p0s")}</div>`
+   :`<div style="height:8px"></div>`,
+ ()=>crow({static:true,tile:"",t:`<div class="caps" style="padding:6px 0">${caps("kc sm")}</div>`,rt:S.rec?recHtml():hkStatusChip()})
+   +(S.rec?"":hkBusy()?crow({act:"retry",def:true,tile:tile("E72C","#FF9F0A"),t:t("retry"),s:t("busyHelp")})+crow({act:"change",tile:tile("E765","#8E8E93"),t:t("change")})+nextRow(false)
+     :crow({static:true,tile:tile(S.tried?"E73E":"E765",S.tried?"#34C759":"#8E8E93"),t:S.tried?t("tried"):t("try"),s:S.tried?"":t("p1s")})+crow({act:"change",tile:tile("E70F","#8E8E93"),t:t("change")})+nextRow()),
+ ()=>{const r=S.run;
+   if(S.ev==="ok")return crow({static:true,tile:tile("E73E","#34C759"),t:t("ready"),s:t("readyS")})+nextRow();
+   if(r&&r.phase==="error")return crow({act:"dlpage",def:true,tile:tile("E783","#FF453A"),t:t("dlpage"),s:t("ph").error})+crow({act:"skip",tile:tile("E711","#8E8E93"),t:t("skip"),s:t("skipS")});
+   if(S.ev==="alpha")return crow({static:true,tile:tile("E7BA","#FF9F0A"),t:t("alpha")})+crow({act:"install",def:true,tile:tile("E896",EVTILE),t:t("to14"),s:r?phaseLine():t("installS"),fill:r?r.pct:undefined,indet:r&&r.phase!=="dl"})+crow({act:"skip",tile:tile("E711","#8E8E93"),t:t("skip"),s:t("skipS")});
+   return crow({act:"install",def:true,tile:tile(r?(r.phase==="uac"?"EA18":"E896"):"E721",EVTILE),t:t("install"),s:r?phaseLine():t("installS"),fill:r?r.pct:undefined,indet:r&&r.phase!=="dl"})
+     +crow({act:"skip",tile:tile("E711","#8E8E93"),t:t("skip"),s:t("skipS")})},
+ ()=>[["auto","E7E8","#5E5CE6"],["dict","E82D","#AF52DE"],["fx","E8C7","#34C759"]].map(([k,ic,c])=>crow({act:"pref:"+k,tile:tile(ic,c),t:t(k),s:t(k+"S"),rt:sw(S.prefs[k])})).join("")+nextRow(),
+ ()=>examples().map((k,i)=>crow({act:"ex:"+k,tile:tile(exTile[k][0],exTile[k][1]),t:`<span style="font-family:'Cascadia Code',Consolas,monospace;font-weight:600">${exLabel(k)}</span>`,s:t("ex")[k],rt:`<span class="kbd">${t("tryIt")}</span>`})).join("")+nextRow(),
+ ()=>crow({static:true,t:`<div style="padding:10px 0 4px">${t("p5s")}</div><div class="caps" style="padding:6px 0 12px">${caps()}</div>`,s:t("tray")})+crow({act:"start",def:true,tile:tile("E768","var(--accent)"),t:t("start"),rt:`<span class="kbd">Enter</span>`}),
+];
+function markSel(){const rows=[...document.querySelectorAll(".c-host .row:not(.static)")];rows.forEach((r,i)=>r.classList.toggle("sel",i===S.sel))}
+
+// ---------- 样稿切换条 ----------
+function renderProto(){
+  const b=(a,l,on)=>`<button data-act="${a}" class="${on?"on":""}">${l}</button>`;
+  $("#proto").innerHTML=`${b("pv","‹")}<span class="lbl">${S.v} · ${VARIANTS[S.v]}</span>${b("nv","›")}<span class="sep"></span>
+   ${b("theme",S.theme==="dark"?"深色":"浅色")}<span class="sep"></span>快捷键 ${b("hk:free","可用",S.hk==="free")}${b("hk:busy","被占用",S.hk==="busy")}
+   <span class="sep"></span>Everything ${b("ev:missing","没装",S.ev==="missing")}${b("ev:fail","没装·winget 失败",S.ev==="fail")}${b("ev:alpha","1.5α",S.ev==="alpha")}${b("ev:ok","已就绪",S.ev==="ok")}
+   <span class="sep"></span>系统语言 ${b("sys:zh","中",S.sysLang==="zh")}${b("sys:en","英",S.sysLang==="en")}${b("sys:nl","荷",S.sysLang==="nl")}
+   <span class="sep"></span>${b("restart","重来")}`;
+}
+function restart(){S.page=0;S.reveal=false;S.preview=null;shownGreet=null;S.tried=false;S.rec=false;S.run=null;S.lang=S.sysLang;S.prefs={auto:true,dict:S.sysLang==="zh",fx:true};
+  if(S.ev==="ok")S.ev="missing";$("#win").classList.remove("gone");hideLauncher();rerender()}
+function setVariant(v){S.v=v;const u=new URL(location);u.searchParams.set("variant",v);history.replaceState(null,"",u);render(null)}
+const VK=Object.keys(VARIANTS);
+
+// ---------- 事件 ----------
+document.addEventListener("click",e=>{
+  const el=e.target.closest("[data-act]");
+  if(!el){if(!e.target.closest(".launcher"))hideLauncher();return}
+  const [a,arg]=el.dataset.act.split(":").length>2?[el.dataset.act.split(":")[0],el.dataset.act.slice(el.dataset.act.indexOf(":")+1)]:el.dataset.act.split(/:(.*)/s);
+  switch(a){
+    case "pv":setVariant(VK[(VK.indexOf(S.v)+VK.length-1)%VK.length]);break;
+    case "nv":setVariant(VK[(VK.indexOf(S.v)+1)%VK.length]);break;
+    case "theme":S.theme=S.theme==="dark"?"light":"dark";document.body.className=S.theme;break;
+    case "hk":S.hk=arg;S.hotkey="Alt+Space";S.tried=false;S.rec=false;rerender();break;
+    case "ev":S.ev=arg;S.run=null;rerender();break;
+    case "sys":S.sysLang=arg;restart();break;
+    case "restart":restart();break;
+    case "pri":primary();break;
+    case "next":go(1);break;
+    case "back":go(-1);break;
+    case "lang":S.lang=arg;S.prefs.dict=arg==="zh";rerender();break; // 首次运行：按所选语言定一次默认值
+    case "langgo":S.lang=arg;S.prefs.dict=arg==="zh";go(1);break;
+    case "retry":S.hk="free";S.tried=false;rerender();break;
+    case "change":S.rec=true;S.recLive="";rerender();break;
+    case "sim":if(S.page===1&&!hkBusy()&&!S.rec){document.querySelectorAll("[data-cap]").forEach(c=>c.classList.add("down"));setTimeout(()=>{pressed();if(S.v!=="A"&&S.v!=="B")setTimeout(rerender,10)},140)}break;
+    case "install":install();break;
+    case "dlpage":toast("样稿：用浏览器打开 voidtools.com 下载页");break;
+    case "skip":go(1);break;
+    case "pref":S.prefs[arg]=!S.prefs[arg];el.querySelector(".sw").classList.toggle("on",S.prefs[arg]);if(arg==="dict"&&S.v==="C")0;break;
+    case "ex":tryEx(arg);break;
+    case "start":startUsing();break;
+  }
+});
+document.addEventListener("mouseover",e=>{
+  if(S.v==="D"&&S.page===0&&S.reveal){const r=e.target.closest(".lrow");const k=r?r.dataset.lang:null;if(k!==S.preview){S.preview=k;setGreet(k||S.lang)}return}
+  if(S.v!=="C")return;const r=e.target.closest(".c-host .row:not(.static)");if(!r)return;
+  const rows=[...document.querySelectorAll(".c-host .row:not(.static)")];const i=rows.indexOf(r);if(i>=0&&i!==S.sel){S.sel=i;markSel()}});
+document.addEventListener("keydown",e=>{
+  if(S.page===1&&S.rec){e.preventDefault();if(e.key==="Escape"){S.rec=false;rerender();return}
+    const c=comboOf(e);S.recLive=c.s;if(c.k&&c.m.length){S.hotkey=c.s;S.rec=false;S.tried=false;if(c.s!=="Alt+Space")S.hk="free";rerender()}else{const ch=document.querySelector(".chip.info");if(ch)ch.lastChild.textContent=" "+c.s+"+…"}return}
+  if(S.page===1&&!hkBusy()){const c=comboOf(e);capDown(e,true);if(e.key==="Alt")e.preventDefault();
+    if(c.s===S.hotkey){e.preventDefault();pressed();if(S.v==="C")setTimeout(rerender,10);return}}
+  if(e.key==="ArrowLeft"||e.key==="ArrowRight"){const i=VK.indexOf(S.v);setVariant(VK[(i+(e.key==="ArrowRight"?1:VK.length-1))%VK.length]);return}
+  if(S.v==="D"&&S.page===0&&S.reveal&&(e.key==="ArrowUp"||e.key==="ArrowDown")){const ks=LANGS.map(l=>l[0]);const i=ks.indexOf(S.lang);
+    const k=ks[(i+(e.key==="ArrowDown"?1:ks.length-1))%ks.length];S.lang=k;S.prefs.dict=k==="zh";S.preview=null;rerender();e.preventDefault();return}
+  if(S.v==="C"&&(e.key==="ArrowUp"||e.key==="ArrowDown")){const n=document.querySelectorAll(".c-host .row:not(.static)").length;if(n){S.sel=(S.sel+(e.key==="ArrowDown"?1:n-1))%n;markSel()}e.preventDefault();return}
+  if(e.key==="Escape"){hideLauncher();return}
+  if(e.key==="Enter"){e.preventDefault();primary()}
+});
+document.addEventListener("keyup",e=>{capDown(e,false);if(e.key==="Alt")e.preventDefault()});
+
+render(null);
+</script>
+</body>
+</html>
