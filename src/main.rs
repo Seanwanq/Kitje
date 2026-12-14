@@ -5,6 +5,7 @@ mod app;
 mod apps;
 mod autostart;
 mod calc;
+mod catalog;
 mod config;
 mod everything;
 mod history;

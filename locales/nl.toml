@@ -204,3 +204,12 @@ tip_url = "Adressen zoals github.com openen met Enter"
 tip_engines = "“gh woorden” zoekt op GitHub, “b woorden” op Bing; trefwoorden wijzig je onder Zoeken op het web"
 tip_prefixes = "“< woorden” wisselt van venster, “> opdracht” voert een opdrachtregel uit, “d woord” zoekt het op in het woordenboek"
 tip_ranking = "Bestanden en apps die je vaak opent, komen hoger te staan"
+
+[commands]
+system = "Systeemopdracht"
+system_confirm = "Systeemopdracht · druk nogmaals op Enter om te bevestigen"
+open_recycle_bin = "Prullenbak openen"
+kitje = "kitje"
+kitje_settings_desc = "Sneltoets, thema, plug-ins en zoekmachines"
+settings_page = "Windows-instellingen"
+system_tool = "Systeemhulpprogramma"

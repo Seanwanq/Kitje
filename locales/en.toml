@@ -203,3 +203,12 @@ tip_url = "Addresses such as github.com open with Enter"
 tip_engines = "“gh words” searches GitHub, “b words” searches Bing; change keywords under Web search"
 tip_prefixes = "“< words” switches windows, “> command” runs a command line, “d word” looks it up in the dictionary"
 tip_ranking = "Files and apps you open often move up"
+
+[commands]
+system = "System command"
+system_confirm = "System command · press Enter again to confirm"
+open_recycle_bin = "Open the Recycle Bin"
+kitje = "kitje"
+kitje_settings_desc = "Hotkey, theme, plugins and search engines"
+settings_page = "Windows Settings"
+system_tool = "System tool"

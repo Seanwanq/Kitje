@@ -203,3 +203,12 @@ tip_url = "github.com 这类网址直接回车打开"
 tip_engines = "“gh 关键词” 在 GitHub 搜索，“bd 关键词” 在百度搜索，关键词可在“网页搜索”里改"
 tip_prefixes = "“< 关键词” 切换窗口，“> 命令” 运行命令行，“d 单词” 查词典"
 tip_ranking = "常打开的文件和应用会越排越靠前"
+
+[commands]
+system = "系统命令"
+system_confirm = "系统命令 · 需要再按一次 Enter 确认"
+open_recycle_bin = "打开回收站"
+kitje = "kitje"
+kitje_settings_desc = "快捷键、主题、插件和搜索引擎"
+settings_page = "Windows 设置"
+system_tool = "系统工具"

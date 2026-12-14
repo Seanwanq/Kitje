@@ -2,11 +2,12 @@
 //! windows, web search, URLs, command lines and the dictionary prefix. All of it is local and
 //! takes well under a millisecond, so it runs on the UI thread on every keystroke.
 
+use crate::catalog::{Command, KITJE, Names, RECYCLE_BIN, RECYCLE_BIN_KEYWORDS, SETTINGS, SYSTEM};
 use crate::config::{Config, Engine};
 use crate::everything::Kind;
 use crate::i18n::{t, tf};
 use crate::matching::Needle;
-use crate::item::{Action, Icon, Item, SysCmd, Tint, glyph};
+use crate::item::{Action, Icon, Item, Tint, glyph};
 use crate::winlist;
 
 #[derive(Default)]
@@ -217,28 +218,26 @@ fn windows_matching(needle: &Needle, max: usize) -> Vec<Item> {
     items
 }
 
-fn system_commands(needle: &Needle) -> Vec<Item> {
-    use SysCmd::*;
-    let list: &[(SysCmd, &str, &str, char, Tint, &[&str])] = &[
-        (Lock, "锁定电脑", "系统命令", glyph::LOCK, Tint::Orange, &["锁定电脑", "锁屏", "锁定", "lock", "lock screen"]),
-        (Sleep, "睡眠", "系统命令", glyph::SLEEP, Tint::Purple, &["睡眠", "sleep", "suspend"]),
-        (Hibernate, "休眠", "系统命令 · 需要再按一次 Enter 确认", glyph::MOON, Tint::Purple, &["休眠", "hibernate"]),
-        (Shutdown, "关机", "系统命令 · 需要再按一次 Enter 确认", glyph::POWER, Tint::Red, &["关机", "shutdown", "shut down", "power off"]),
-        (Restart, "重启", "系统命令 · 需要再按一次 Enter 确认", glyph::RESTART, Tint::Orange, &["重启", "重新启动", "restart", "reboot"]),
-        (SignOut, "注销", "系统命令 · 需要再按一次 Enter 确认", glyph::SIGN_OUT, Tint::Gray, &["注销", "登出", "sign out", "log off", "logout", "log out"]),
-        (EmptyRecycleBin, "清空回收站", "系统命令", glyph::DELETE, Tint::Red, &["清空回收站", "empty recycle bin", "empty trash", "recycle bin"]),
-    ];
-    let mut out: Vec<Item> = list
-        .iter()
-        .filter_map(|(cmd, title, sub, g, tint, names)| {
-            let s = best_score(needle, names);
-            (s >= 550).then(|| Item::new(*title, *sub, Icon::Glyph(*g, *tint), Action::System(*cmd)).score(s + COMMAND_BONUS))
+/// How well the query matches a name in any of the languages, or one of the other keywords.
+fn names_score(needle: &Needle, names: &Names, keywords: &[&str]) -> i64 {
+    best_score(needle, &names.all()).max(best_score(needle, keywords))
+}
+
+fn command_items(needle: &Needle, list: &[Command], bonus: i64) -> Vec<Item> {
+    list.iter()
+        .filter_map(|c| {
+            let s = names_score(needle, &c.names, c.keywords);
+            (s >= 550).then(|| Item::new(c.names.title(), t(c.desc), Icon::Glyph(c.glyph, c.tint), Action::System(c.cmd)).score(s + bonus))
         })
-        .collect();
-    let s = best_score(needle, &["回收站", "recycle bin", "trash"]);
+        .collect()
+}
+
+fn system_commands(needle: &Needle) -> Vec<Item> {
+    let mut out = command_items(needle, SYSTEM, COMMAND_BONUS);
+    let s = names_score(needle, &RECYCLE_BIN, RECYCLE_BIN_KEYWORDS);
     if s >= 550 {
         out.push(
-            Item::new("回收站", "打开回收站", Icon::Glyph(glyph::DELETE, Tint::Gray), Action::Open("shell:RecycleBinFolder".into()))
+            Item::new(RECYCLE_BIN.title(), t("commands.open_recycle_bin"), Icon::Glyph(glyph::DELETE, Tint::Gray), Action::Open("shell:RecycleBinFolder".into()))
                 .score(s + COMMAND_BONUS),
         );
     }
@@ -246,89 +245,19 @@ fn system_commands(needle: &Needle) -> Vec<Item> {
 }
 
 fn kitje_commands(needle: &Needle) -> Vec<Item> {
-    let list: &[(SysCmd, &str, &str, char, &[&str])] = &[
-        (SysCmd::KitjeSettings, "kitje 设置", "快捷键、主题、插件和搜索引擎", glyph::SETTINGS, &["kitje 设置", "kitje settings", "kitje", "preferences", "偏好设置"]),
-        (SysCmd::KitjeReload, "重新加载 kitje 设置", "kitje", glyph::RELOAD, &["重新加载", "reload kitje", "kitje reload"]),
-        (SysCmd::KitjeQuit, "退出 kitje", "kitje", glyph::CLOSE, &["退出 kitje", "quit kitje", "exit kitje", "kitje quit"]),
-    ];
-    list.iter()
-        .filter_map(|(cmd, title, sub, g, names)| {
-            let s = best_score(needle, names);
-            (s >= 550).then(|| Item::new(*title, *sub, Icon::Glyph(*g, Tint::Accent), Action::System(*cmd)).score(s + COMMAND_BONUS - 300))
-        })
-        .collect()
+    command_items(needle, KITJE, COMMAND_BONUS - 300)
 }
-
-/// (title, what to open, glyph, other names)
-const SETTINGS: &[(&str, &str, char, &[&str])] = &[
-    ("显示", "ms-settings:display", glyph::DISPLAY, &["display", "屏幕", "分辨率", "resolution", "缩放", "scale", "亮度", "brightness"]),
-    ("夜间模式", "ms-settings:nightlight", glyph::DISPLAY, &["night light", "护眼"]),
-    ("声音", "ms-settings:sound", glyph::VOLUME, &["sound", "音量", "volume", "音频", "audio", "麦克风", "microphone"]),
-    ("通知", "ms-settings:notifications", glyph::BELL, &["notifications", "勿扰", "do not disturb"]),
-    ("电源和电池", "ms-settings:powersleep", glyph::BATTERY, &["power", "battery", "电池", "电源", "节能"]),
-    ("存储", "ms-settings:storagesense", glyph::DRIVE, &["storage", "磁盘空间", "disk space"]),
-    ("多任务处理", "ms-settings:multitasking", glyph::WINDOW, &["multitasking", "贴靠", "snap", "虚拟桌面"]),
-    ("剪贴板", "ms-settings:clipboard", glyph::CLIPBOARD, &["clipboard", "剪贴板历史"]),
-    ("关于本机", "ms-settings:about", glyph::INFO, &["about", "系统信息", "system info", "电脑名称", "pc name", "版本"]),
-    ("蓝牙和设备", "ms-settings:bluetooth", glyph::BLUETOOTH, &["bluetooth", "设备", "devices"]),
-    ("打印机和扫描仪", "ms-settings:printers", glyph::PRINTER, &["printers", "打印", "print", "扫描仪"]),
-    ("鼠标", "ms-settings:mousetouchpad", glyph::MOUSE, &["mouse", "触摸板", "touchpad"]),
-    ("输入", "ms-settings:typing", glyph::KEYBOARD, &["typing", "键盘", "keyboard"]),
-    ("WLAN", "ms-settings:network-wifi", glyph::WIFI, &["wifi", "wi-fi", "无线", "wireless"]),
-    ("网络和 Internet", "ms-settings:network-status", glyph::NETWORK, &["network", "网络", "internet", "以太网", "ethernet"]),
-    ("代理", "ms-settings:network-proxy", glyph::NETWORK, &["proxy", "代理服务器"]),
-    ("VPN", "ms-settings:network-vpn", glyph::SHIELD, &["vpn"]),
-    ("个性化", "ms-settings:personalization", glyph::PERSONALIZE, &["personalization", "外观"]),
-    ("背景", "ms-settings:personalization-background", glyph::PERSONALIZE, &["background", "壁纸", "wallpaper", "桌面背景"]),
-    ("颜色", "ms-settings:colors", glyph::PERSONALIZE, &["colors", "深色模式", "dark mode", "浅色模式", "light mode", "主题色", "accent"]),
-    ("主题", "ms-settings:themes", glyph::PERSONALIZE, &["themes", "theme"]),
-    ("任务栏", "ms-settings:taskbar", glyph::APPS, &["taskbar"]),
-    ("字体", "ms-settings:fonts", glyph::FONT, &["fonts", "font"]),
-    ("安装的应用", "ms-settings:appsfeatures", glyph::APPS, &["apps", "installed apps", "卸载", "uninstall", "应用和功能", "programs"]),
-    ("默认应用", "ms-settings:defaultapps", glyph::APPS, &["default apps", "默认程序", "打开方式"]),
-    ("启动应用", "ms-settings:startupapps", glyph::APPS, &["startup apps", "开机启动", "自启动", "startup"]),
-    ("账户信息", "ms-settings:yourinfo", glyph::PERSON, &["account", "账户", "账号", "your info"]),
-    ("登录选项", "ms-settings:signinoptions", glyph::LOCK, &["sign-in options", "密码", "password", "pin", "windows hello"]),
-    ("日期和时间", "ms-settings:dateandtime", glyph::CLOCK, &["date", "time", "时间", "日期", "时区", "time zone"]),
-    ("语言和区域", "ms-settings:regionlanguage", glyph::LANGUAGE, &["language", "region", "语言", "区域", "输入法", "ime"]),
-    ("Windows 更新", "ms-settings:windowsupdate", glyph::UPDATE, &["windows update", "更新", "update", "系统更新"]),
-    ("隐私和安全性", "ms-settings:privacy", glyph::SHIELD, &["privacy", "隐私", "安全", "security", "权限", "permissions"]),
-    ("Windows 安全中心", "windowsdefender:", glyph::SHIELD, &["windows security", "defender", "杀毒", "防火墙", "firewall", "antivirus"]),
-    ("开发者选项", "ms-settings:developers", glyph::CODE, &["developers", "developer mode", "开发人员", "开发者模式"]),
-    ("Windows 设置", "ms-settings:", glyph::SETTINGS, &["settings", "windows settings", "设置", "系统设置"]),
-    // Classic tools.
-    ("控制面板", "control.exe", glyph::TOOLS, &["control panel", "control"]),
-    ("设备管理器", "devmgmt.msc", glyph::TOOLS, &["device manager", "驱动", "driver"]),
-    ("任务管理器", "taskmgr.exe", glyph::TOOLS, &["task manager", "taskmgr", "进程", "processes"]),
-    ("服务", "services.msc", glyph::TOOLS, &["services"]),
-    ("磁盘管理", "diskmgmt.msc", glyph::DRIVE, &["disk management", "分区", "partition"]),
-    ("计算机管理", "compmgmt.msc", glyph::TOOLS, &["computer management"]),
-    ("事件查看器", "eventvwr.msc", glyph::TOOLS, &["event viewer", "日志", "event log"]),
-    ("任务计划程序", "taskschd.msc", glyph::CLOCK, &["task scheduler", "计划任务"]),
-    ("注册表编辑器", "regedit.exe", glyph::TOOLS, &["registry", "regedit", "注册表"]),
-    ("环境变量", "rundll32.exe|sysdm.cpl,EditEnvironmentVariables", glyph::CODE, &["environment variables", "env", "path", "系统变量"]),
-    ("系统属性", "sysdm.cpl", glyph::INFO, &["system properties", "高级系统设置"]),
-    ("网络连接", "ncpa.cpl", glyph::NETWORK, &["network connections", "网卡", "适配器", "adapter"]),
-    ("程序和功能", "appwiz.cpl", glyph::APPS, &["programs and features", "卸载程序"]),
-    ("电源选项", "powercfg.cpl", glyph::BATTERY, &["power options", "电源计划"]),
-    ("资源监视器", "resmon.exe", glyph::TOOLS, &["resource monitor", "resmon"]),
-    ("组策略", "gpedit.msc", glyph::TOOLS, &["group policy", "gpedit"]),
-];
 
 fn settings_pages(needle: &Needle) -> Vec<Item> {
     SETTINGS
         .iter()
-        .filter_map(|(title, target, g, names)| {
-            let s = needle.score(&title.to_lowercase()).max(best_score(needle, names));
+        .filter_map(|p| {
+            let s = names_score(needle, &p.names, p.keywords);
             if s < 550 {
                 return None;
             }
-            let (action, sub) = match target.split_once('|') {
-                Some((exe, args)) => (Action::Launch { exe: exe.into(), args: args.into() }, "系统工具"),
-                None if target.starts_with("ms-settings:") => (Action::Open(target.to_string()), "Windows 设置"),
-                None => (Action::Open(target.to_string()), "系统工具"),
-            };
-            Some(Item::new(*title, sub, Icon::Glyph(*g, Tint::Gray), action).score(s + COMMAND_BONUS - 100))
+            let sub = t(if p.is_settings_app() { "commands.settings_page" } else { "commands.system_tool" });
+            Some(Item::new(p.names.title(), sub, Icon::Glyph(p.glyph, Tint::Gray), p.action()).score(s + COMMAND_BONUS - 100))
         })
         .collect()
 }
@@ -368,6 +297,7 @@ pub fn as_url(q: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item::SysCmd;
 
     #[test]
     fn urls() {
@@ -428,6 +358,52 @@ mod tests {
         assert!(finds(&local("lanya", &cfg), &Action::Open("ms-settings:bluetooth".into())));
         cfg.pinyin = false;
         assert!(!finds(&local("guanji", &cfg), &Action::System(SysCmd::Shutdown)));
+    }
+
+    fn found(l: &Local, a: &Action) -> Option<Item> {
+        l.sections.iter().flat_map(|(_, items)| items).find(|i| &i.action == a).cloned()
+    }
+
+    #[test]
+    fn commands_are_found_in_every_language() {
+        use crate::i18n::Lang;
+        let cfg = Config::default();
+        let shutdown = Action::System(SysCmd::Shutdown);
+        let display = Action::Open("ms-settings:display".into());
+        for (lang, shutdown_title, display_title) in
+            [(Lang::Zh, "关机", "屏幕"), (Lang::En, "Shut down", "Display"), (Lang::Nl, "Afsluiten", "Beeldscherm")]
+        {
+            crate::i18n::set_test_language(lang);
+            for q in ["关机", "shutdown", "afsluiten"] {
+                let item = found(&local(q, &cfg), &shutdown).unwrap_or_else(|| panic!("{lang:?} {q}"));
+                assert_eq!(item.title, shutdown_title);
+            }
+            for q in ["屏幕", "display", "beeldscherm"] {
+                let item = found(&local(q, &cfg), &display).unwrap_or_else(|| panic!("{lang:?} {q}"));
+                assert_eq!(item.title, display_title);
+            }
+        }
+    }
+
+    #[test]
+    fn every_command_and_page_has_three_names() {
+        let has_han = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+        let names = SYSTEM.iter().map(|c| &c.names).chain(KITJE.iter().map(|c| &c.names)).chain(SETTINGS.iter().map(|p| &p.names));
+        for n in names {
+            assert!(!n.zh.trim().is_empty() && !n.en.trim().is_empty() && !n.nl.trim().is_empty(), "{n:?}");
+            assert!(!has_han(n.en) && !has_han(n.nl), "{n:?}");
+        }
+    }
+
+    #[test]
+    fn every_page_is_found_by_its_name_in_each_language() {
+        let cfg = Config::default();
+        for page in SETTINGS {
+            let action = page.action();
+            for name in [page.names.zh, page.names.en, page.names.nl] {
+                assert!(found(&local(name, &cfg), &action).is_some(), "{name}");
+            }
+        }
     }
 
     #[test]
