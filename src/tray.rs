@@ -70,6 +70,7 @@ struct MenuItems {
     open: MenuItem,
     autostart: CheckMenuItem,
     settings: MenuItem,
+    everything: MenuItem,
     edit: MenuItem,
     reload: MenuItem,
     quit: MenuItem,
@@ -82,6 +83,7 @@ impl MenuItems {
         self.autostart.set_text(t("tray.autostart"));
         self.autostart.set_checked(win::autostart_enabled());
         self.settings.set_text(t("tray.settings"));
+        self.everything.set_text(t("tray.everything"));
         self.edit.set_text(t("tray.edit_config"));
         self.reload.set_text(t("tray.reload"));
         self.quit.set_text(t("tray.quit"));
@@ -109,6 +111,7 @@ pub fn create() -> Option<TrayIcon> {
     let open = MenuItem::new(tf("tray.open", &[("hotkey", &config::get().hotkey)]), true, None);
     let autostart = CheckMenuItem::new(t("tray.autostart"), true, win::autostart_enabled(), None);
     let settings = MenuItem::new(t("tray.settings"), true, None);
+    let everything = MenuItem::new(t("tray.everything"), true, None);
     let edit = MenuItem::new(t("tray.edit_config"), true, None);
     let reload_item = MenuItem::new(t("tray.reload"), true, None);
     let quit = MenuItem::new(t("tray.quit"), true, None);
@@ -118,21 +121,23 @@ pub fn create() -> Option<TrayIcon> {
         &settings,
         &autostart,
         &PredefinedMenuItem::separator(),
+        &everything,
         &edit,
         &reload_item,
         &PredefinedMenuItem::separator(),
         &quit,
     ]);
 
-    let (open_id, auto_id, settings_id, edit_id, reload_id, quit_id) = (
+    let (open_id, auto_id, settings_id, everything_id, edit_id, reload_id, quit_id) = (
         open.id().clone(),
         autostart.id().clone(),
         settings.id().clone(),
+        everything.id().clone(),
         edit.id().clone(),
         reload_item.id().clone(),
         quit.id().clone(),
     );
-    MENU_ITEMS.with(|m| *m.borrow_mut() = Some(MenuItems { open, autostart, settings, edit, reload: reload_item, quit }));
+    MENU_ITEMS.with(|m| *m.borrow_mut() = Some(MenuItems { open, autostart, settings, everything, edit, reload: reload_item, quit }));
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
         if e.id == open_id {
             win::show();
@@ -140,6 +145,8 @@ pub fn create() -> Option<TrayIcon> {
             win::set_autostart(!win::autostart_enabled());
         } else if e.id == settings_id {
             win::open_settings();
+        } else if e.id == everything_id {
+            win::open_troubleshooter();
         } else if e.id == edit_id {
             let path = config::ensure_file();
             if !win::open(&path.to_string_lossy()) {

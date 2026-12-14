@@ -31,6 +31,17 @@ mod ffi {
         pub fn Everything_GetResultPathW(i: u32) -> *const u16;
         pub fn Everything_GetResultRunCount(i: u32) -> u32;
         pub fn Everything_IncRunCountFromFileNameW(path: *const u16) -> u32;
+        pub fn Everything_GetMajorVersion() -> u32;
+        pub fn Everything_IsDBLoaded() -> i32;
+    }
+}
+
+/// Whether Everything answers, and whether its index is loaded. The SDK is not thread safe:
+/// call this only where no search worker runs (the troubleshooter process).
+pub fn ipc_status() -> (bool, bool) {
+    unsafe {
+        let connected = ffi::Everything_GetMajorVersion() != 0;
+        (connected, connected && ffi::Everything_IsDBLoaded() != 0)
     }
 }
 

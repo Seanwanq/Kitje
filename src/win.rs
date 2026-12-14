@@ -394,17 +394,12 @@ pub fn everything_running() -> bool {
     unsafe { FindWindowW(w!("EVERYTHING_TASKBAR_NOTIFICATION"), PCWSTR::null()) }.is_ok_and(|h| !h.is_invalid())
 }
 
-/// Start Everything (in the background, tray only) if it is installed in a usual place.
+/// Start Everything (in the background, tray only), wherever it is installed.
 pub fn start_everything() -> bool {
-    let candidates = [
-        r"C:\Program Files\Everything\Everything.exe",
-        r"C:\Program Files (x86)\Everything\Everything.exe",
-        r"C:\Program Files\Everything 1.5a\Everything64.exe",
-    ];
-    for c in candidates {
-        if std::path::Path::new(c).exists() {
-            return std::process::Command::new(c).arg("-startup").spawn().is_ok();
-        }
-    }
-    false
+    crate::troubleshoot::start()
+}
+
+/// Open the Everything troubleshooter window.
+pub fn open_troubleshooter() {
+    crate::notify::OnClick::Troubleshoot.run();
 }

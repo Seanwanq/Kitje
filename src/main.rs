@@ -23,6 +23,8 @@ mod plugins;
 mod settings_ui;
 mod style;
 mod tray;
+mod troubleshoot;
+mod troubleshoot_ui;
 mod win;
 mod winlist;
 
@@ -78,6 +80,10 @@ fn main() {
         if !ipc::send(ipc::Msg::Reload) {
             eprintln!("kitje is not running");
         }
+        return;
+    }
+    if args.iter().any(|a| a == "--everything") {
+        troubleshoot_ui::run();
         return;
     }
     if args.iter().any(|a| a == "--settings") {

@@ -39,19 +39,20 @@ const PAGES: &[(Page, char, &str)] = &[
     (Page::About, glyph::INFO, "settings.page.about"),
 ];
 
-struct Colors {
-    bg: Color32,
-    side: Color32,
-    card: Color32,
-    card_line: Color32,
-    text: Color32,
-    dim: Color32,
-    accent: Color32,
-    nav_sel: Color32,
+/// The settings window's palette, shared with the other small kitje windows.
+pub(crate) struct Colors {
+    pub bg: Color32,
+    pub side: Color32,
+    pub card: Color32,
+    pub card_line: Color32,
+    pub text: Color32,
+    pub dim: Color32,
+    pub accent: Color32,
+    pub nav_sel: Color32,
 }
 
 impl Colors {
-    fn new(dark: bool) -> Self {
+    pub fn new(dark: bool) -> Self {
         let accent = style::accent();
         if dark {
             Self {
@@ -117,11 +118,17 @@ impl Settings {
     }
 
     fn apply_style(&self, ctx: &egui::Context) {
-        let c = &self.colors;
-        let mut visuals = if self.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+        apply_style(ctx, self.dark, &self.colors);
+    }
+}
+
+/// Visuals and spacing of the settings window.
+pub(crate) fn apply_style(ctx: &egui::Context, dark: bool, c: &Colors) {
+    {
+        let mut visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
         visuals.panel_fill = c.bg;
         visuals.window_fill = c.card;
-        visuals.extreme_bg_color = if self.dark { Color32::from_rgb(30, 30, 33) } else { Color32::WHITE };
+        visuals.extreme_bg_color = if dark { Color32::from_rgb(30, 30, 33) } else { Color32::WHITE };
         visuals.selection.bg_fill = c.accent;
         visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
         visuals.hyperlink_color = c.accent;
@@ -145,6 +152,9 @@ impl Settings {
             s.text_styles.insert(egui::TextStyle::Button, FontId::proportional(14.0));
         });
     }
+}
+
+impl Settings {
 
     fn mark_changed(&mut self) {
         self.changed_at = Some(Instant::now());
@@ -513,7 +523,7 @@ impl Settings {
                     if running {
                         ui.label(RichText::new(t("settings.files.running_badge")).color(Color32::from_rgb(48, 176, 82)));
                     } else if ui.button(t("settings.files.start")).clicked() && !win::start_everything() {
-                        win::open("https://www.voidtools.com/");
+                        win::open_troubleshooter();
                     }
                 },
             );
@@ -622,7 +632,7 @@ impl eframe::App for Settings {
 
 // ----- widgets --------------------------------------------------------------------------------
 
-fn card(ui: &mut Ui, c: &Colors, add: impl FnOnce(&mut Ui)) {
+pub(crate) fn card(ui: &mut Ui, c: &Colors, add: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(c.card)
         .stroke(Stroke::new(1.0, c.card_line))
@@ -636,7 +646,7 @@ fn card(ui: &mut Ui, c: &Colors, add: impl FnOnce(&mut Ui)) {
 }
 
 /// A settings row: title and description on the left, the control on the right.
-fn row(ui: &mut Ui, c: &Colors, title: &str, desc: &str, control: impl FnOnce(&mut Ui)) {
+pub(crate) fn row(ui: &mut Ui, c: &Colors, title: &str, desc: &str, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         if desc.is_empty() {
             ui.set_min_height(30.0);
@@ -653,7 +663,7 @@ fn row(ui: &mut Ui, c: &Colors, title: &str, desc: &str, control: impl FnOnce(&m
     });
 }
 
-fn separator(ui: &mut Ui, c: &Colors) {
+pub(crate) fn separator(ui: &mut Ui, c: &Colors) {
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
     ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(1.0, c.card_line));

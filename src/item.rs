@@ -179,4 +179,7 @@ pub mod glyph {
     pub const PERSON: char = '\u{E77B}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const MOON: char = '\u{E708}';
+    pub const CHECK: char = '\u{E73E}';
+    pub const MORE: char = '\u{E712}';
+    pub const DASH: char = '\u{E738}';
 }

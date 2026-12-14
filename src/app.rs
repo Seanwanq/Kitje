@@ -485,7 +485,7 @@ impl Kitje {
             }
             Action::StartEverything => {
                 if !win::start_everything() {
-                    let _ = win::open("https://www.voidtools.com/");
+                    win::open_troubleshooter();
                 }
                 win::hide();
             }
