@@ -657,12 +657,12 @@ pub fn open(first_run: bool) {
 
 /// `kitje --welcome [--first-run]`
 pub fn run_window(first_run: bool) {
+    // The interface language from the settings, before the title is used to find or name the window.
+    let _ = config::get();
     if !win::acquire_mutex("welcome") {
         win::focus_window_titled(&title());
         return;
     }
-    // The language the settings ask for, before the first frame.
-    let _ = config::get();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title())

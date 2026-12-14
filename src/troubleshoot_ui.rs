@@ -86,10 +86,11 @@ impl Troubleshooter {
     }
 
     /// The buttons for a check's fix. Getting Everything means installing it when winget is
-    /// there, with the download page as the other way.
+    /// there, with the download page as the other way; after a failed install, only the
+    /// download page.
     fn actions(&self, fix: Fix) -> Vec<Action> {
         match fix {
-            Fix::Download | Fix::Use14 if self.winget => vec![Action::Install, Action::OpenDownloadPage],
+            Fix::Download | Fix::Use14 if self.winget && !matches!(self.stage, Some(Stage::Failed(_))) => vec![Action::Install, Action::OpenDownloadPage],
             Fix::Download | Fix::Use14 => vec![Action::OpenDownloadPage],
             fix => vec![Action::Fix(fix)],
         }
@@ -242,6 +243,8 @@ fn line_ui(ui: &mut Ui, c: &Colors, line: &Line, facts: Option<&Facts>, actions:
 
 /// `kitje --everything`
 pub fn run_window() {
+    // The interface language from the settings, before the title is used to find or name the window.
+    let _ = config::get();
     if !win::acquire_mutex("everything") {
         win::focus_window_titled(&title());
         return;

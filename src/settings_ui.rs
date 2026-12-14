@@ -799,6 +799,8 @@ fn hotkey_text(key: Key, mods: egui::Modifiers) -> Option<String> {
 
 /// `kitje --settings`
 pub fn run(row: Option<String>) {
+    // The interface language from the settings, before the title is used to find or name the window.
+    let _ = config::get();
     if !win::acquire_mutex("settings") {
         win::focus_window_titled(&title());
         return;

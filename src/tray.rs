@@ -14,6 +14,9 @@ use crate::{config, win};
 
 thread_local! {
     static HOTKEYS: RefCell<Option<(GlobalHotKeyManager, Option<HotKey>)>> = const { RefCell::new(None) };
+    /// The shortcut a notification was last sent about, so reloading the settings (every save,
+    /// every choice in the welcome wizard) does not send it again while it is still taken.
+    static NOTIFIED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Accepts "Alt+Space", "ctrl + shift + k", "Win+S" …
@@ -48,13 +51,25 @@ pub fn register_hotkey() {
         if let Some(old) = current.take() {
             let _ = manager.unregister(old);
         }
+        let first_time = NOTIFIED.with(|n| n.borrow().as_deref() != Some(wanted.as_str()));
         let Some(hotkey) = parse_hotkey(&wanted) else {
-            notify::show(&tf("notify.hotkey_invalid", &[("hotkey", &wanted)]), &t("notify.hotkey_invalid_body"), OnClick::Settings { row: Some("hotkey".into()) });
+            NOTIFIED.with(|n| *n.borrow_mut() = Some(wanted.clone()));
+            if first_time {
+                notify::show(&tf("notify.hotkey_invalid", &[("hotkey", &wanted)]), &t("notify.hotkey_invalid_body"), OnClick::Settings { row: Some("hotkey".into()) });
+            }
             return;
         };
         match manager.register(hotkey) {
-            Ok(()) => *current = Some(hotkey),
-            Err(_) => notify::show(&tf("notify.hotkey_taken", &[("hotkey", &wanted)]), &t("notify.hotkey_taken_body"), OnClick::Settings { row: Some("hotkey".into()) }),
+            Ok(()) => {
+                *current = Some(hotkey);
+                NOTIFIED.with(|n| *n.borrow_mut() = None);
+            }
+            Err(_) => {
+                NOTIFIED.with(|n| *n.borrow_mut() = Some(wanted.clone()));
+                if first_time {
+                    notify::show(&tf("notify.hotkey_taken", &[("hotkey", &wanted)]), &t("notify.hotkey_taken_body"), OnClick::Settings { row: Some("hotkey".into()) });
+                }
+            }
         }
     });
 

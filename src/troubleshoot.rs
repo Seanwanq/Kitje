@@ -241,6 +241,25 @@ fn running_exe() -> Option<PathBuf> {
 
 /// An Everything exe named by an uninstall entry (NSIS, MSI or winget; machine or user).
 fn installed_exe() -> Option<PathBuf> {
+    installed_exe_where(|_| true)
+}
+
+/// Whether this exe is a 1.5 build (the alpha installs into "Everything 1.5a").
+fn is_15(p: &Path) -> bool {
+    p.to_string_lossy().to_ascii_lowercase().contains("1.5")
+}
+
+/// Start the installed Everything 1.4, not a running or installed 1.5 alpha. Used after
+/// installing 1.4 with winget.
+pub fn start_stable() -> bool {
+    let exe = installed_exe_where(|p| !is_15(p)).or_else(|| usual_paths().into_iter().find(|p| p.is_file() && !is_15(p)));
+    match exe {
+        Some(exe) => std::process::Command::new(exe).arg("-startup").spawn().is_ok(),
+        None => false,
+    }
+}
+
+fn installed_exe_where(keep: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW};
     const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
     for (root, view) in [(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY), (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY), (HKEY_CURRENT_USER, KEY_WOW64_64KEY)] {
@@ -266,7 +285,7 @@ fn installed_exe() -> Option<PathBuf> {
                 let from_icon = value("DisplayIcon").map(|s| PathBuf::from(s.split(',').next().unwrap_or("").trim_matches('"')));
                 let from_dir = value("InstallLocation").map(|d| EXE_NAMES.iter().map(|n| Path::new(d.trim_matches('"')).join(n)).collect::<Vec<_>>());
                 let candidates = from_icon.into_iter().chain(from_dir.into_iter().flatten());
-                if let Some(exe) = candidates.into_iter().find(|p| p.is_file() && is_everything_exe(p)) {
+                if let Some(exe) = candidates.into_iter().find(|p| p.is_file() && is_everything_exe(p) && keep(p)) {
                     let _ = RegCloseKey(key);
                     return Some(exe);
                 }

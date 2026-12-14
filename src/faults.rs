@@ -38,21 +38,22 @@ impl Fault {
 }
 
 /// What is wrong, looking at Everything after kitje tried to start it. `worked_before`: kitje
-/// has searched with Everything on this PC before. Never installed is not a fault: the
-/// welcome wizard and the hint row deal with that.
+/// has searched with Everything on this PC before. Only 1.5 alpha is a fault from the start;
+/// the rest are faults only when it used to work. What never worked (not installed, Lite,
+/// never started) is for the welcome wizard, the hint row and the troubleshooter.
 pub fn classify(f: &Facts, worked_before: bool) -> Option<Fault> {
     let alpha = f.alpha_window || f.exe.as_ref().is_some_and(|p| p.to_string_lossy().to_ascii_lowercase().contains("1.5a"));
     let installed = f.exe.is_some() || f.process || f.client_window || f.alpha_window;
     if alpha {
         Some(Fault::Alpha)
-    } else if !installed {
-        worked_before.then_some(Fault::Uninstalled)
-    } else if !f.process && !f.client_window {
-        Some(Fault::StartFailed)
-    } else if !f.client_window {
-        Some(Fault::Unreachable)
-    } else {
+    } else if !worked_before || f.client_window {
         None
+    } else if !installed {
+        Some(Fault::Uninstalled)
+    } else if !f.process {
+        Some(Fault::StartFailed)
+    } else {
+        Some(Fault::Unreachable)
     }
 }
 
@@ -138,6 +139,14 @@ mod tests {
         assert_eq!(classify(&Facts::default(), true), Some(Fault::Uninstalled));
         // Never had it: not a fault.
         assert_eq!(classify(&Facts::default(), false), None);
+    }
+
+    #[test]
+    fn what_never_worked_is_not_a_fault() {
+        // "原来能用，现在用不了": installed but never searched with, e.g. Lite, which has no
+        // interface for other programs. The troubleshooter and the welcome wizard deal with it.
+        assert_eq!(classify(&installed(), false), None);
+        assert_eq!(classify(&Facts { process: true, lite: true, ..installed() }, false), None);
     }
 
     #[test]

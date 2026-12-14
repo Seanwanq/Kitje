@@ -13,7 +13,8 @@ release and fails if the tagged version has no section here.
 ### Added
 
 - Interface in Chinese, English and Dutch, following the Windows display language;
-  the tray menu can switch it.
+  Settings can switch it.
+- A welcome wizard on first run (tray menu → Welcome guide…) to choose the interface language.
 - System commands and Settings pages can be found by their name in any of the three languages.
 - Names with Chinese characters can be found by their pinyin.
 - The calculator follows the Windows decimal separator (a decimal comma where that is usual).

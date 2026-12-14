@@ -22,7 +22,7 @@
 
 **预览版（1.0 之前）没有签名**，运行前 Windows SmartScreen 会警告：选择 **更多信息 → 仍要运行**。从 1.0 起的版本都有签名，见[代码签名政策](CODE_SIGNING_POLICY.md)。
 
-第一次启动时，kitje 会检查 Everything，并可以用 winget 帮你安装（Everything 1.4，来自 voidtools）。没有 Everything 时，应用、命令、计算器等照常可用，只有文件搜索需要它。
+托盘菜单 → Everything 排查会检查 Everything，并可以用 winget 帮你安装（Everything 1.4，来自 voidtools）。没有 Everything 时，应用、命令、计算器等照常可用，只有文件搜索需要它。
 
 ## 可以输入什么
 

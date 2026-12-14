@@ -22,7 +22,7 @@ Get kitje from [GitHub Releases](https://github.com/Seanwanq/Kitje/releases). It
 
 **Preview versions (below 1.0) are not signed**, so Windows SmartScreen warns before running them: choose **More info → Run anyway**. Releases from 1.0 on are signed; see the [code signing policy](CODE_SIGNING_POLICY.md).
 
-On first start, kitje checks for Everything and can install it for you with winget (Everything 1.4, from voidtools). Without Everything, apps, commands, the calculator and the rest still work; only file search needs it.
+Tray menu → Everything troubleshooter checks for Everything and can install it for you with winget (Everything 1.4, from voidtools). Without Everything, apps, commands, the calculator and the rest still work; only file search needs it.
 ## What you can type
 
 | Type | Result |

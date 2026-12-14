@@ -139,21 +139,7 @@ pub fn winget_available() -> bool {
 }
 
 fn uac_prompt_up() -> bool {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
-    unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
-        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut found = false;
-        let mut more = Process32FirstW(snap, &mut e).is_ok();
-        while more && !found {
-            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            found = String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case("consent.exe");
-            more = Process32NextW(snap, &mut e).is_ok();
-        }
-        let _ = CloseHandle(snap);
-        found
-    }
+    crate::troubleshoot::process_running("consent.exe")
 }
 
 /// Install Everything 1.4 and start it, reporting each stage. Blocks until done; run it on
@@ -221,7 +207,7 @@ pub fn install_everything(on_stage: impl Fn(Stage)) -> Result<(), Failure> {
     }
     on_stage(Stage::Starting);
     for _ in 0..3 {
-        if crate::troubleshoot::start() {
+        if crate::troubleshoot::start_stable() {
             on_stage(Stage::Done);
             return Ok(());
         }
