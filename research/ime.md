@@ -3,7 +3,54 @@
 > 研究对象：kitje @ `7acb5ff`，eframe/egui/egui-winit 0.38.0，winit 0.30.13，glow 渲染器，Windows 11（build 26300）。
 > 文中 crate 路径都相对于 `~/.cargo/registry/src/index.crates.io-*/`。
 
-## 结论速览
+## 真机验证（2026-12-14）：推翻了第 6 条的推断，找到真正原因
+
+> 这一节写在最后、放在最前。下文「结论速览」和第 6 条里「Windows 给输入法发布局通知导致丢字」的推断**不成立**；第 4 条里"logic-only pass 会摘掉 IMC"才是关键，只是触发它的不是 UI 卡顿。
+
+### 原因（有真机日志证实）
+
+是 **eframe 0.38 在 Windows 上的一个 bug**：
+
+1. kitje 的高度动画每帧发 `InnerSize`。窗口改大小后，`WindowEvent::Resized` 让 eframe 返回 `RepaintNow`（`eframe-0.38.0/src/native/glow_integration.rs:1052-1069`）。在 Windows 上，`handle_event_result` 收到 `RepaintNow` 会**当场**跑一帧完整的 `run_ui_and_paint`（`run.rs:128-139`），不经过 `RedrawRequested`。
+2. 与此同时，`check_redraw_requests` 每次调用 `window.request_redraw()` 时，都会用 `or_insert(now + 250 ms)` 记下一个"等 `RedrawRequested` 的截止时间"（`run.rs:237-240`）。这个截止时间**只有** `RedrawRequested` 到达时才会被清掉（`run.rs:440`），第 1 步的当场重绘不会清。由于用的是 `or_insert`，截止时间也不会随新的请求往后推。
+3. 所以，只要窗口连续调整大小超过 250 ms，期间一直靠第 1 步重绘、没等到 `RedrawRequested`，截止时间就会到期。eframe 于是跑一次 `PassMode::LogicOnly`（`run.rs:271-289`）。这个机制原本是为 Wayland 加的（[egui#8631](https://github.com/emilk/egui/pull/8631)）。
+4. logic-only pass 的输出里 `ime` 为 `None`，egui-winit 就调用 `set_ime_allowed(false)`，也就是 `ImmAssociateContextEx(hwnd, NULL)`，把 IMC 摘掉。微软拼音的组字随之以空结果结束（`WM_IME_ENDCOMPOSITION result=""`）。下一帧 IMC 再挂回来。
+5. 之后就是上文「机制」一节描述的过程：egui 仍把 `s` 当作预编辑文本，用户按 `i` 时输入法发来 `Preedit("i")`，`s` 被替换掉。
+
+上游 master（截至 2026-12-14，`run.rs` 最后一次改动是 [egui#8938](https://github.com/emilk/egui/pull/8938)）这段代码没有变化，也没有找到相关 issue，**升级 egui 解决不了**。
+
+### 真机实验
+
+为这次实验临时加了插桩，没有提交；kitje 用 `KITJE_HOME` 作为独立实例运行，测试者用真实键盘和微软拼音打字。
+
+| 轮次 | 条件 | 结果 |
+|---|---|---|
+| A | `--show` 启动后直接显示，用默认设置，过了约 38 s 才打字，没加修复 | **没复现**。打完 `s` 后的高度动画持续约 243 ms，刚好没到 250 ms。组字期间窗口调整了约 30 次大小，组字照样完成（`s` → `si` → `si'w` → `si'wa` → 上屏「丝袜」）。这直接否定了第 6 条的推断。 |
+| C | 待在托盘里，按 Alt+Space 呼出后马上打字，用测试者自己的设置和使用记录，没加修复 | **复现了 3 次**。每次都是在 `Preedit("s")` 之后 285～295 ms 出现 logic-only pass，紧接着 `imc=NULL`，然后 `WM_IME_ENDCOMPOSITION result=""`。 |
+| D | 同 C，加上方案 A（组字期间冻结窗口高度） | **没复现**。`s` → `si` → `si'w` → `si'wa` 全程没断，「可以」也正常上屏。组字期间没有出现 logic-only pass；仍出现了 2 次，都在组字之外（上屏后窗口长高时），不影响输入。 |
+
+C 轮日志摘录：
+
+```
+362928.1 in     Ime(Preedit { text: "s", .. })
+362930.6 output ime=Some(interrupt=false) InnerSize(141)
+   …… 约 25 帧，每帧都是 WM_SIZE → logic → ui → output InnerSize(…)，imc=set ……
+363209.2 ui     imc=set query="s" composing=true height=676
+363222.7 logic  imc=set                    ← 只有 logic，后面没有 ui：logic-only pass
+363223.5 wndproc WM_IME_NOTIFY wp=0x4 imc=NULL
+363227.3 wndproc WM_IME_ENDCOMPOSITION result="<0>" imc=NULL
+363234.3 wndproc WM_IME_SETCONTEXT  imc=set ← 下一帧又挂回来
+363471.9 wndproc WM_IME_STARTCOMPOSITION    ← 按 i，输入法重新开始组字
+363487.7 in     Ime(Preedit { text: "i", .. })
+```
+
+### 修复建议（更新）
+
+- **kitje 里用方案 A**（下文的候选补丁）：组字期间窗口不改大小，上屏后再长高。已在 D 轮真机验证。它之所以有效，是因为组字期间没有了连续的 `RepaintNow`，而不是因为少了布局通知。
+- **可选：给 egui 报告这个问题。** 修法应该只要一行：在 `run.rs:128-139` 的 Windows `RepaintNow` 分支里，也执行 `self.windows_redraw_deadlines.remove(&window_id)`。这个 bug 在组字之外也会触发多余的 logic-only pass（D 轮出现了 2 次），只是不影响输入。
+- 用户临时绕开的办法：`animations = false`。窗口大小一步到位，就不会出现连续 250 ms 的调整。
+
+## 结论速览（最初的调查，第 6 条已被上文推翻）
 
 | 问题 | 结论 | 把握 |
 |---|---|---|
