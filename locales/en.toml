@@ -16,6 +16,8 @@ interface_desc = "The language kitje shows its text in"
 follow_system = "Same as Windows"
 number_format = "Number format"
 number_format_desc = "The decimal separator for sums and conversions. With a comma, separate function arguments with a semicolon: max(1,5; 2)"
+local_currency = "Local currency"
+local_currency_desc = "Currency conversions without a target go to this currency"
 
 [launcher]
 hint = "Search apps, files and commands, or type a sum"

@@ -11,7 +11,7 @@ use crate::config::{self, Config, Engine};
 use crate::i18n::{Lang, t, tf};
 use crate::item::glyph;
 use crate::style::{self, icon_font};
-use crate::{ipc, tray, win};
+use crate::{currency, ipc, tray, win};
 
 /// The window title, in the interface language.
 pub fn title() -> String {
@@ -290,6 +290,19 @@ impl Settings {
                 egui::ComboBox::from_id_salt("number-format").selected_text(current).width(160.0).show_ui(ui, |ui| {
                     for (value, label) in &options {
                         changed |= ui.selectable_value(&mut self.cfg.number_format, value.to_string(), label).changed();
+                    }
+                });
+            });            separator(ui, &c);
+            row(ui, &c, &t("language.local_currency"), &t("language.local_currency_desc"), |ui| {
+                let label = |code: &str| format!("{code} · {}", currency::name(code));
+                let system = currency::local_currency("auto", &currency::system_currency());
+                let options: Vec<(String, String)> = std::iter::once(("auto".to_string(), format!("{} ({system})", t("language.follow_system"))))
+                    .chain(currency::CURRENCIES.iter().map(|c| (c.code.to_string(), label(c.code))))
+                    .collect();
+                let current = options.iter().find(|(v, _)| *v == self.cfg.local_currency).map(|(_, l)| l.clone()).unwrap_or_else(|| options[0].1.clone());
+                egui::ComboBox::from_id_salt("local-currency").selected_text(current).width(200.0).height(320.0).show_ui(ui, |ui| {
+                    for (value, label) in &options {
+                        changed |= ui.selectable_value(&mut self.cfg.local_currency, value.clone(), label).changed();
                     }
                 });
             });

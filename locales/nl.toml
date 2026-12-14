@@ -17,6 +17,8 @@ interface_desc = "De taal waarin kitje zijn teksten toont"
 follow_system = "Zelfde als Windows"
 number_format = "Getalnotatie"
 number_format_desc = "Het decimaalteken voor sommen en omrekeningen. Met een komma scheid je functieargumenten met een puntkomma: max(1,5; 2)"
+local_currency = "Lokale valuta"
+local_currency_desc = "Valutaomrekeningen zonder doelvaluta gaan naar deze valuta"
 
 [launcher]
 hint = "Zoek apps, bestanden en opdrachten, of typ een som"

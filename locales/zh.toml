@@ -16,6 +16,8 @@ interface_desc = "kitje 显示文字所用的语言"
 follow_system = "跟随系统"
 number_format = "数字格式"
 number_format_desc = "计算和换算用的小数点。用逗号时，函数参数用分号隔开：max(1,5; 2)"
+local_currency = "本地货币"
+local_currency_desc = "汇率换算没写目标币种时，换成这种货币"
 
 [launcher]
 hint = "搜索应用、文件、命令，或输入算式"

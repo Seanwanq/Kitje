@@ -7,6 +7,7 @@ mod autostart;
 mod calc;
 mod catalog;
 mod config;
+mod currency;
 mod everything;
 mod history;
 mod i18n;

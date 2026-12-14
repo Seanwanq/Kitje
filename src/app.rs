@@ -19,7 +19,7 @@ use crate::item::{Action, Icon, Item, SysCmd, Tint, glyph};
 use crate::online::{self, DictEntry};
 use crate::plugins::{self, Local};
 use crate::style::{self, ease_out, icon_font};
-use crate::{calc, tray, win, winlist};
+use crate::{calc, currency, tray, win, winlist};
 
 const BAR_H: f32 = 60.0;
 const ROW_H: f32 = 46.0;
@@ -279,7 +279,7 @@ impl Kitje {
             self.sent_at = Instant::now();
             let _ = self.online_tx.send(online::Request::Dict { id: self.next_id, word });
         }
-        if self.cfg.currency && online::parse_currency(&q).is_some() && online::rates_need_refresh() {
+        if self.cfg.currency && currency::parse(&q, currency::Context::current()).is_some() && online::rates_need_refresh() {
             let _ = self.online_tx.send(online::Request::Rates);
         }
         self.rebuild();
@@ -353,8 +353,9 @@ impl Kitje {
                     Action::Copy(a.copy),
                 ));
             } else if self.cfg.currency {
-                if let Some(cq) = online::parse_currency(&q) {
-                    top = Some(match online::convert(&cq) {
+                let ctx = currency::Context::current();
+                if let Some(cq) = currency::parse(&q, ctx) {
+                    top = Some(match online::convert(&cq, ctx.format) {
                         Some(a) => Item::new(
                             a.value,
                             tf("launcher.copy_hint", &[("detail", &a.detail)]),
