@@ -1,0 +1,195 @@
+GetDpiForSystem = 96
+SHIL_LARGE icon size = 32x32
+SHIL_EXTRALARGE icon size = 48x48
+SHIL_JUMBO icon size = 256x256
+AppsFolder entries: 209
+UPSCALE-CHECK Calculator | 48 vs up(32) 15.4 | 48 vs down(256) 3.1
+00 Calculator
+UPSCALE-CHECK WSL Settings | 48 vs up(32) 9.9 | 48 vs down(256) 9.1
+01 WSL Settings
+UPSCALE-CHECK Notepad | 48 vs up(32) 11.3 | 48 vs down(256) 3.1
+02 Notepad
+UPSCALE-CHECK File Explorer | 48 vs up(32) 8.3 | 48 vs down(256) 6.8
+03 File Explorer
+UPSCALE-CHECK Terminal | 48 vs up(32) 6.8 | 48 vs down(256) 3.9
+04 Terminal
+UPSCALE-CHECK Microsoft Edge | 48 vs up(32) 4.2 | 48 vs down(256) 3.6
+05 Microsoft Edge
+UPSCALE-CHECK Visual Studio Code | 48 vs up(32) 2.9 | 48 vs down(256) 2.1
+06 Visual Studio Code
+UPSCALE-CHECK Paint | 48 vs up(32) 8.7 | 48 vs down(256) 3.7
+07 Paint
+UPSCALE-CHECK Snipping Tool | 48 vs up(32) 16.6 | 48 vs down(256) 7.2
+08 Snipping Tool
+UPSCALE-CHECK Task Manager | 48 vs up(32) 3.4 | 48 vs down(256) 1.6
+09 Task Manager
+UPSCALE-CHECK Control Panel | 48 vs up(32) 11.7 | 48 vs down(256) 6.5
+10 Control Panel
+UPSCALE-CHECK Outlook (classic) | 48 vs up(32) 14.7 | 48 vs down(256) 3.6
+11 Outlook (classic)
+UPSCALE-CHECK Microsoft Teams | 48 vs up(32) 12.2 | 48 vs down(256) 3.5
+12 Microsoft Teams
+UPSCALE-CHECK Everything | 48 vs up(32) 5.2 | 48 vs down(256) 4.4
+13 Everything
+UPSCALE-CHECK Google Chrome | 48 vs up(32) 4.5 | 48 vs down(256) 2.5
+14 Google Chrome
+UPSCALE-CHECK notepad.exe | 48 vs up(32) 10.9 | 48 vs down(256) 15.3
+15 notepad.exe
+UPSCALE-CHECK cmd.exe | 48 vs up(32) 24.9 | 48 vs down(256) 44.1
+16 cmd.exe
+UPSCALE-CHECK regedit.exe | 48 vs up(32) 8.5 | 48 vs down(256) 9.8
+17 regedit.exe
+UPSCALE-CHECK mmc.exe | 48 vs up(32) 22.1 | 48 vs down(256) 33.5
+18 mmc.exe
+UPSCALE-CHECK folder | 48 vs up(32) 5.0 | 48 vs down(256) 5.0
+19 folder
+UPSCALE-CHECK *.txt | 48 vs up(32) 21.4 | 48 vs down(256) 15.7
+20 *.txt
+UPSCALE-CHECK *.pdf | 48 vs up(32) 25.9 | 48 vs down(256) 23.2
+21 *.pdf
+UPSCALE-CHECK *.zip | 48 vs up(32) 11.6 | 48 vs down(256) 8.9
+22 *.zip
+UPSCALE-CHECK *.rs | 48 vs up(32) 8.7 | 48 vs down(256) 14.0
+23 *.rs
+UPSCALE-CHECK *.json | 48 vs up(32) 12.8 | 48 vs down(256) 37.1
+24 *.json
+UPSCALE-CHECK *.docx | 48 vs up(32) 20.0 | 48 vs down(256) 16.3
+25 *.docx
+UPSCALE-CHECK *.png | 48 vs up(32) 20.8 | 48 vs down(256) 15.8
+26 *.png
+UPSCALE-CHECK *.xlsx | 48 vs up(32) 19.5 | 48 vs down(256) 15.9
+27 *.xlsx
+UPSCALE-CHECK *.md | 48 vs up(32) 12.9 | 48 vs down(256) 37.9
+28 *.md
+UPSCALE-CHECK *.py | 48 vs up(32) 8.7 | 48 vs down(256) 14.0
+29 *.py
+
+## sizes
+| icon | today | 30+BIGGEROK | 30 | 38 | 32 | 256 | 256 bbox | simple-pidl 30 |
+| Calculator | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 32..224 x 0..256 | - |
+| WSL Settings | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 32..224 x 0..256 | - |
+| Notepad | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 32..224 x 0..256 | - |
+| File Explorer | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 0..256 x 20..244 | - |
+| Terminal | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 0..256 x 32..224 | - |
+| Microsoft Edge | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 0..256 x 0..256 | - |
+| Visual Studio Code | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 0..256 x 0..256 | - |
+| Paint | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 10..246 x 10..256 | - |
+| Snipping Tool | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 0..256 x 0..256 | - |
+| Task Manager | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 0..256 x 32..224 | - |
+| Control Panel | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 0..256 x 32..224 | - |
+| Outlook (classic) | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 0..253 x 16..247 | - |
+| Microsoft Teams | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 0..235 x 0..245 | - |
+| Everything | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 12..245 x 12..245 | - |
+| Google Chrome | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 0..256 x 0..256 | - |
+| notepad.exe | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 1..243 x 23..247 | - |
+| cmd.exe | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 1..254 x 21..230 | - |
+| regedit.exe | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 40..252 x 3..227 | - |
+| mmc.exe | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 0..247 x 0..250 | - |
+| folder | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 16..240 x 34..210 | - |
+| *.txt | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 45..212 x 16..240 | 30x30 |
+| *.pdf | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 39..218 x 16..240 | 30x30 |
+| *.zip | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 13..240 x 34..210 | 30x30 |
+| *.rs | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 45..212 x 17..239 | 30x30 |
+| *.json | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 35..221 x 4..252 | 30x30 |
+| *.docx | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 10..215 x 16..246 | 30x30 |
+| *.png | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 43..213 x 19..237 | 30x30 |
+| *.xlsx | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 10..239 x 41..246 | 30x30 |
+| *.md | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 35..221 x 4..252 | 30x30 |
+| *.py | 48x48 | 30x30 | 30x30 | 38x38 | 32x32 | 256x256 | 45..212 x 17..239 | 30x30 |
+
+## alpha (violations/semi-transparent px)
+| icon | today's source | today | factory 48 |
+| Calculator | imagelist | 3/4 | 3/4 | maxdiff 0 |
+| WSL Settings | imagelist | 34/110 | 34/110 | maxdiff 0 |
+| Notepad | imagelist | 12/12 | 12/12 | maxdiff 0 |
+| File Explorer | imagelist | 13/18 | 13/18 | maxdiff 0 |
+| Terminal | imagelist | 1/19 | 1/19 | maxdiff 0 |
+| Microsoft Edge | imagelist | 96/185 | 96/185 | maxdiff 0 |
+| Visual Studio Code | imagelist | 130/192 | 130/192 | maxdiff 0 |
+| Paint | imagelist | 139/156 | 139/156 | maxdiff 0 |
+| Snipping Tool | imagelist | 69/91 | 69/91 | maxdiff 0 |
+| Task Manager | imagelist | 12/147 | 12/147 | maxdiff 0 |
+| Control Panel | imagelist | 11/121 | 11/121 | maxdiff 0 |
+| Outlook (classic) | imagelist | 27/215 | 27/215 | maxdiff 0 |
+| Microsoft Teams | imagelist | 121/371 | 121/371 | maxdiff 0 |
+| Everything | imagelist | 144/251 | 144/251 | maxdiff 0 |
+| Google Chrome | imagelist | 115/464 | 115/464 | maxdiff 0 |
+| notepad.exe | imagelist | 241/397 | 241/397 | maxdiff 0 |
+| cmd.exe | imagelist | 3/167 | 3/167 | maxdiff 0 |
+| regedit.exe | imagelist | 100/157 | 100/157 | maxdiff 0 |
+| mmc.exe | imagelist | 39/156 | 39/156 | maxdiff 0 |
+| folder | imagelist | 18/57 | 18/57 | maxdiff 0 |
+| *.txt | imagelist | 7/15 | 7/15 | maxdiff 0 |
+| *.pdf | imagelist | 7/15 | 7/15 | maxdiff 0 |
+| *.zip | imagelist | 21/63 | 21/63 | maxdiff 0 |
+| *.rs | imagelist | 10/24 | 10/24 | maxdiff 0 |
+| *.json | imagelist | 7/15 | 7/15 | maxdiff 0 |
+| *.docx | imagelist | 28/92 | 28/92 | maxdiff 0 |
+| *.png | imagelist | 16/36 | 16/36 | maxdiff 0 |
+| *.xlsx | imagelist | 21/92 | 21/92 | maxdiff 0 |
+| *.md | imagelist | 7/15 | 7/15 | maxdiff 0 |
+| *.py | imagelist | 10/24 | 10/24 | maxdiff 0 |
+
+## sharpness (dark bg)
+| icon | today | alpha-fixed bilinear | mip | lanczos48 | lanczos256 | shell30 | shell32@32 | ref48 | cur+0.5px |
+| Calculator | 8.7 | 8.7 | 8.5 | 10.2 | 9.7 | 8.2 | 9.4 | 14.8 | 9.1 |
+| WSL Settings | 11.5 | 11.3 | 10.4 | 12.1 | 11.8 | 11.1 | 12.2 | 18.7 | 11.0 |
+| Notepad | 9.8 | 9.7 | 9.2 | 11.0 | 10.8 | 9.9 | 10.9 | 16.1 | 9.7 |
+| File Explorer | 7.8 | 7.8 | 7.5 | 8.1 | 7.9 | 7.5 | 8.3 | 12.6 | 7.6 |
+| Terminal | 7.0 | 7.0 | 6.7 | 8.3 | 8.3 | 6.8 | 7.4 | 11.6 | 7.1 |
+| Microsoft Edge | 7.4 | 7.0 | 6.7 | 7.7 | 7.8 | 6.9 | 7.6 | 11.7 | 7.0 |
+| Visual Studio Code | 6.7 | 5.6 | 5.5 | 6.5 | 6.6 | 5.6 | 6.0 | 9.2 | 5.7 |
+| Paint | 8.5 | 8.0 | 7.3 | 8.8 | 8.8 | 7.7 | 8.7 | 13.7 | 8.0 |
+| Snipping Tool | 13.1 | 13.1 | 12.3 | 14.6 | 14.3 | 13.5 | 14.9 | 21.7 | 13.5 |
+| Task Manager | 7.0 | 6.9 | 6.7 | 7.9 | 7.8 | 6.9 | 7.7 | 11.9 | 7.0 |
+| Control Panel | 11.7 | 11.7 | 10.1 | 12.3 | 12.0 | 11.9 | 13.7 | 21.3 | 11.5 |
+| Outlook (classic) | 8.1 | 7.7 | 7.2 | 8.6 | 8.6 | 8.4 | 9.3 | 13.1 | 7.8 |
+| Microsoft Teams | 9.1 | 8.7 | 8.1 | 9.4 | 9.2 | 8.8 | 9.8 | 14.4 | 8.7 |
+| Everything | 6.4 | 6.2 | 6.2 | 6.6 | 6.8 | 6.2 | 6.6 | 10.0 | 6.2 |
+| Google Chrome | 10.0 | 9.6 | 8.7 | 10.7 | 10.9 | 8.9 | 10.4 | 16.1 | 9.5 |
+| notepad.exe | 8.2 | 8.2 | 7.1 | 8.4 | 8.1 | 7.8 | 9.3 | 17.3 | 8.2 |
+| cmd.exe | 11.5 | 11.5 | 9.1 | 12.5 | 9.5 | 12.8 | 15.2 | 23.8 | 11.8 |
+| regedit.exe | 8.2 | 8.2 | 7.2 | 8.7 | 8.8 | 7.9 | 9.4 | 14.6 | 7.9 |
+| mmc.exe | 11.6 | 11.6 | 8.9 | 11.9 | 10.0 | 10.7 | 14.7 | 25.5 | 11.4 |
+| folder | 6.0 | 6.0 | 5.9 | 6.5 | 6.4 | 6.0 | 6.5 | 9.8 | 6.0 |
+| *.txt | 12.6 | 12.6 | 9.1 | 10.9 | 7.4 | 10.8 | 13.4 | 26.8 | 11.5 |
+| *.pdf | 13.9 | 13.9 | 11.5 | 14.4 | 12.6 | 13.4 | 16.9 | 26.4 | 13.3 |
+| *.zip | 7.5 | 7.5 | 6.9 | 7.7 | 7.7 | 8.3 | 10.8 | 16.7 | 7.8 |
+| *.rs | 7.1 | 7.1 | 7.1 | 7.6 | 7.3 | 7.3 | 8.2 | 12.3 | 7.4 |
+| *.json | 8.6 | 8.6 | 8.2 | 9.2 | 11.2 | 8.1 | 9.2 | 14.4 | 8.7 |
+| *.docx | 12.3 | 12.3 | 11.2 | 13.0 | 12.5 | 11.8 | 13.7 | 20.9 | 12.2 |
+| *.png | 8.7 | 8.7 | 8.4 | 9.5 | 10.8 | 9.4 | 10.1 | 14.1 | 8.7 |
+| *.xlsx | 11.7 | 11.7 | 10.7 | 12.4 | 11.9 | 11.3 | 12.8 | 19.4 | 11.2 |
+| *.md | 9.1 | 9.1 | 8.8 | 10.0 | 11.8 | 8.7 | 9.7 | 15.2 | 9.1 |
+| *.py | 7.1 | 7.1 | 7.1 | 7.6 | 7.3 | 7.3 | 8.2 | 12.3 | 7.4 |
+
+## timing (median us per icon, 3rd pass)
+files: imagelist 48 (today): pass1 median 193 us; pass3 median 190 us, max 473 us
+files: imagelist 256: pass1 median 933 us; pass3 median 1192 us, max 2107 us
+files: factory 30 (real path): pass1 median 3262 us; pass3 median 2877 us, max 3332 us
+files: factory 38 (real path): pass1 median 2812 us; pass3 median 2703 us, max 2802 us
+generic types: factory 30 via SHSimpleIDListFromPath: pass1 median 292 us; pass3 median 287 us, max 320 us
+files: factory 30 via SHSimpleIDListFromPath (real path): pass1 median 337 us; pass3 median 288 us, max 299 us
+PIDL-VS-PARSE notepad.exe maxdiff 0
+PIDL-VS-PARSE cmd.exe maxdiff 0
+PIDL-VS-PARSE regedit.exe maxdiff 0
+PIDL-VS-PARSE mmc.exe maxdiff 0
+PIDL-VS-PARSE folder maxdiff 255
+PIDL-VS-PARSE *.txt maxdiff 0
+PIDL-VS-PARSE *.pdf maxdiff 0
+PIDL-VS-PARSE *.zip maxdiff 0
+PIDL-VS-PARSE *.rs maxdiff 0
+PIDL-VS-PARSE *.json maxdiff 0
+PIDL-VS-PARSE *.docx maxdiff 0
+PIDL-VS-PARSE *.png maxdiff 0
+PIDL-VS-PARSE *.xlsx maxdiff 0
+PIDL-VS-PARSE *.md maxdiff 0
+PIDL-VS-PARSE *.py maxdiff 0
+apps: factory 48 ICONONLY|BIGGEROK (today): pass1 median 2249 us; pass3 median 2021 us, max 18390 us
+apps: factory 30 ICONONLY: pass1 median 2011 us; pass3 median 2203 us, max 28957 us
+apps: factory 38 ICONONLY: pass1 median 2694 us; pass3 median 2166 us, max 20098 us
+apps: factory 256 ICONONLY: pass1 median 3435 us; pass3 median 4261 us, max 31082 us
+lanczos3 48->30: 88 us
+lanczos3 256->30: 1610 us
+lanczos3 256->38: 1610 us
+cpu mip chain 48: 20 us
