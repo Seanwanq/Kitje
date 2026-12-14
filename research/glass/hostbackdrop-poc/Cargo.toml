@@ -1,0 +1,31 @@
+[package]
+name = "hostbackdrop-poc"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Throwaway proof of concept for research/glass.md (issue #9): Windows.UI.Composition host backdrop + rounded geometric clip from Rust"
+
+# Not part of kitje. Build with: cargo run --manifest-path research/glass/hostbackdrop-poc/Cargo.toml -- <out.bmp>
+[workspace]
+
+[dependencies]
+windows-numerics = "0.2"
+
+[dependencies.windows]
+version = "0.61"
+features = [
+    "Foundation",
+    "Foundation_Numerics",
+    "System",
+    "UI",
+    "UI_Composition",
+    "UI_Composition_Desktop",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+    "Win32_UI_Controls",
+    "Win32_UI_WindowsAndMessaging",
+]

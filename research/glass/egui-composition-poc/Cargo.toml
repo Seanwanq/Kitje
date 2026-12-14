@@ -1,0 +1,32 @@
+[package]
+name = "egui-composition-poc"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Throwaway proof of concept for research/glass.md (issue #9): kitje's eframe/glow window over a Windows.UI.Composition host-backdrop visual"
+
+# Not part of kitje. Build with: cargo run --manifest-path research/glass/egui-composition-poc/Cargo.toml -- <out-prefix>
+[workspace]
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+raw-window-handle = "0.6"
+windows-numerics = "0.2"
+
+[dependencies.windows]
+version = "0.61"
+features = [
+    "Foundation",
+    "System",
+    "UI",
+    "UI_Composition",
+    "UI_Composition_Desktop",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+]
