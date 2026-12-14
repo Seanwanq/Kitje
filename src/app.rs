@@ -345,7 +345,7 @@ impl Kitje {
         // Top hit: an answer, a forced plugin result, or the best of files and commands.
         let mut top: Option<Item> = None;
         if !local.exclusive {
-            if let Some(a) = calc::evaluate(&q) {
+            if let Some(a) = calc::evaluate(&q, calc::NumberFormat::current()) {
                 top = Some(Item::new(
                     a.value,
                     tf("launcher.copy_hint", &[("detail", &a.detail)]),

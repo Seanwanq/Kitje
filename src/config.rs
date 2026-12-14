@@ -36,6 +36,8 @@ pub struct Config {
     pub theme: String,
     /// Interface language: "auto" (same as Windows), "zh", "en" or "nl".
     pub language: String,
+    /// Decimal separator: "auto" (same as the Windows regional format), "dot" or "comma".
+    pub number_format: String,
     /// Window width in logical pixels.
     pub width: f32,
     /// Maximum number of result rows (section headers not counted).
@@ -82,6 +84,7 @@ impl Default for Config {
             hotkey: "Alt+Space".into(),
             theme: "auto".into(),
             language: "auto".into(),
+            number_format: "auto".into(),
             width: 720.0,
             max_results: 9,
             max_apps: 4,

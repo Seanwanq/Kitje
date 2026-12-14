@@ -9,6 +9,7 @@
 use std::f64::consts::{E, GOLDEN_RATIO, PI, TAU};
 
 use crate::i18n::{t, tf};
+pub use crate::i18n::NumberFormat;
 
 /// A calculator hit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,8 +22,20 @@ pub struct Answer {
     pub detail: String,
 }
 
-/// Evaluates a search query as a calculation, or returns `None` if it is not one.
-pub fn evaluate(input: &str) -> Option<Answer> {
+/// Evaluates a search query as a calculation, or returns `None` if it is not one. `format`
+/// says which decimal separator the input and the answer use.
+pub fn evaluate(input: &str, format: NumberFormat) -> Option<Answer> {
+    let mut a = evaluate_in(input, format)?;
+    if format == NumberFormat::Comma {
+        // The number always comes first in the value: "2.5", "6.21 mi".
+        let copy = a.copy.replace('.', ",");
+        a.value = a.value.replacen(&a.copy, &copy, 1);
+        a.copy = copy;
+    }
+    Some(a)
+}
+
+fn evaluate_in(input: &str, format: NumberFormat) -> Option<Answer> {
     if input.len() > 256 {
         return None;
     }
@@ -34,7 +47,7 @@ pub fn evaluate(input: &str) -> Option<Answer> {
     {
         return None;
     }
-    let toks = lex(s)?;
+    let toks = lex(s, format)?;
     if let Some(answer) = convert(&toks) {
         return Some(answer);
     }
@@ -112,7 +125,9 @@ fn is_cjk(c: char) -> bool {
 }
 
 /// Splits normalized input into tokens; fails on any character a calculation cannot contain.
-fn lex(s: &str) -> Option<Vec<Tok<'_>>> {
+/// With a decimal comma, `;` separates function arguments and a lone `,` is not allowed.
+fn lex(s: &str, format: NumberFormat) -> Option<Vec<Tok<'_>>> {
+    let comma = format == NumberFormat::Comma;
     let mut toks = Vec::with_capacity(16);
     let mut parens: Vec<bool> = Vec::new(); // true = function-argument list
     let mut i = 0;
@@ -120,8 +135,10 @@ fn lex(s: &str) -> Option<Vec<Tok<'_>>> {
         let rest = &s[i..];
         let len = if c.is_whitespace() {
             c.len_utf8()
-        } else if c.is_ascii_digit() || (c == '.' && rest[1..].starts_with(|d: char| d.is_ascii_digit())) {
-            let (v, len) = lex_number(rest, parens.last() == Some(&true))?;
+        } else if c.is_ascii_digit()
+            || ((c == '.' || (comma && c == ',')) && rest[1..].starts_with(|d: char| d.is_ascii_digit()))
+        {
+            let (v, len) = lex_number(rest, parens.last() == Some(&true), format)?;
             toks.push(Tok::Num(v));
             len
         } else if c.is_ascii_alphabetic() {
@@ -157,6 +174,8 @@ fn lex(s: &str) -> Option<Vec<Tok<'_>>> {
                 ('>', 2)
             } else {
                 let op = match c {
+                    ';' if comma => ',',
+                    ',' if comma => return None,
                     '×' => '*',
                     '÷' => '/',
                     '+' | '-' | '*' | '/' | '^' | '%' | '!' | '&' | '|' | '(' | ')' | ',' | '°' | '=' => c,
@@ -183,9 +202,12 @@ fn lex(s: &str) -> Option<Vec<Tok<'_>>> {
     Some(toks)
 }
 
-/// Lexes a number: decimal (`.5`, `1e3`, `1,000,000`), `0x`, `0b` or `0o`. A comma only
-/// groups thousands outside function arguments and when followed by exactly 3 digits.
-fn lex_number(s: &str, in_args: bool) -> Option<(f64, usize)> {
+/// Lexes a number: decimal (`.5`, `1e3`, `1,000,000`), `0x`, `0b` or `0o`. With a decimal
+/// point, a comma only groups thousands outside function arguments and when followed by
+/// exactly 3 digits. With a decimal comma, `,` and `.` both mark the decimals and nothing
+/// groups thousands.
+fn lex_number(s: &str, in_args: bool, format: NumberFormat) -> Option<(f64, usize)> {
+    let comma = format == NumberFormat::Comma;
     let b = s.as_bytes();
     let digit = |k: usize| b.get(k).is_some_and(u8::is_ascii_digit);
     if b[0] == b'0' && b.len() > 2 {
@@ -205,13 +227,13 @@ fn lex_number(s: &str, in_args: bool) -> Option<(f64, usize)> {
         j += 1;
     }
     let mut grouped = false;
-    if !in_args && (1..=3).contains(&j) {
+    if !comma && !in_args && (1..=3).contains(&j) {
         while b.get(j) == Some(&b',') && digit(j + 1) && digit(j + 2) && digit(j + 3) && !digit(j + 4) {
             j += 4;
             grouped = true;
         }
     }
-    if b.get(j) == Some(&b'.') && digit(j + 1) {
+    if (b.get(j) == Some(&b'.') || (comma && b.get(j) == Some(&b','))) && digit(j + 1) {
         j += 1;
         while digit(j) {
             j += 1;
@@ -230,7 +252,13 @@ fn lex_number(s: &str, in_args: bool) -> Option<(f64, usize)> {
         }
     }
     let text = &s[..j];
-    let v = if grouped { text.replace(',', "").parse().ok()? } else { text.parse().ok()? };
+    let v = if grouped {
+        text.replace(',', "").parse().ok()?
+    } else if comma {
+        text.replace(',', ".").parse().ok()?
+    } else {
+        text.parse().ok()?
+    };
     Some((v, j))
 }
 
@@ -915,8 +943,45 @@ fn trim_zeros(s: &str) -> &str {
 mod tests {
     use super::*;
 
+    fn ev(s: &str) -> Option<Answer> {
+        evaluate(s, NumberFormat::Dot)
+    }
+
+    #[track_caller]
+    fn comma(input: &str, expected: &str) {
+        assert_eq!(evaluate(input, NumberFormat::Comma).map(|a| a.value).as_deref(), Some(expected), "input {input:?}");
+    }
+
+    #[test]
+    fn decimal_comma() {
+        comma("1,5 + 1", "2,5");
+        comma("max(1,5; 2)", "2");
+        comma("max(1,5;2,5)", "2,5");
+        comma("1.000 * 1", "1");
+        comma("1.5 * 2", "3");
+        comma(",5 + ,5", "1");
+        comma("10/4", "2,5");
+        comma("1e20*1,23456789", "1,23456789e20");
+        comma("10 km to mi", "6,213711922 mi");
+        comma("1,5 km in m", "1500 m");
+        comma("255 to hex", "0xFF");
+        let a = evaluate("1/4", NumberFormat::Comma).unwrap();
+        assert_eq!(a.copy, "0,25");
+        assert_eq!(evaluate("1,5", NumberFormat::Comma), None); // a bare number is a search
+        assert_eq!(evaluate("max(1, 2)", NumberFormat::Comma), None);
+    }
+
+    #[test]
+    fn every_typed_prefix_is_safe_with_a_decimal_comma() {
+        for s in ["max(1,5; sqrt(16); 2pi)!", "1,5e-3 mod 7", "1,5 GiB in MB", ",5;,;1,,2", "round(3,14159; 2) ^ -1"] {
+            for (i, _) in s.char_indices() {
+                let _ = evaluate(&s[..i], NumberFormat::Comma);
+                let _ = evaluate(&s[i..], NumberFormat::Comma);
+            }
+        }
+    }
     fn val(s: &str) -> Option<String> {
-        evaluate(s).map(|a| a.value)
+        ev(s).map(|a| a.value)
     }
 
     #[track_caller]
@@ -926,7 +991,7 @@ mod tests {
 
     #[track_caller]
     fn none(input: &str) {
-        assert_eq!(evaluate(input), None, "input {input:?} should not be a calculation");
+        assert_eq!(ev(input), None, "input {input:?} should not be a calculation");
     }
 
     #[test]
@@ -945,7 +1010,7 @@ mod tests {
     #[test]
     fn answer_fields_for_plain_math() {
         crate::i18n::set_test_language(crate::i18n::Lang::Zh);
-        let a = evaluate("6*7").unwrap();
+        let a = ev("6*7").unwrap();
         assert_eq!(a, Answer { value: "42".into(), copy: "42".into(), detail: "计算器".into() });
     }
 
@@ -1114,11 +1179,11 @@ mod tests {
     #[test]
     fn base_conversion() {
         crate::i18n::set_test_language(crate::i18n::Lang::Zh);
-        let a = evaluate("255 to hex").unwrap();
+        let a = ev("255 to hex").unwrap();
         assert_eq!(a, Answer { value: "0xFF".into(), copy: "0xFF".into(), detail: "进制转换 · 十六进制".into() });
         ok("0xff to dec", "255");
         ok("0xff in decimal", "255");
-        assert_eq!(evaluate("0xff to dec").unwrap().detail, "进制转换 · 十进制");
+        assert_eq!(ev("0xff to dec").unwrap().detail, "进制转换 · 十进制");
         ok("10 to bin", "0b1010");
         ok("10 to binary", "0b1010");
         ok("8 to oct", "0o10");
@@ -1137,18 +1202,18 @@ mod tests {
     #[test]
     fn unit_conversion_fields() {
         crate::i18n::set_test_language(crate::i18n::Lang::Zh);
-        let a = evaluate("10 km to mi").unwrap();
+        let a = ev("10 km to mi").unwrap();
         assert_eq!(a.value, "6.213711922 mi");
         assert_eq!(a.copy, "6.213711922");
         assert_eq!(a.detail, "单位换算 · 公里 → 英里");
-        let t = evaluate("100 f to c").unwrap();
+        let t = ev("100 f to c").unwrap();
         assert_eq!(t.value, "37.77777778 °C");
         assert_eq!(t.detail, "单位换算 · 华氏度 → 摄氏度");
-        assert_eq!(evaluate("1 psi to pa").unwrap().detail, "单位换算 · psi → 帕");
+        assert_eq!(ev("1 psi to pa").unwrap().detail, "单位换算 · psi → 帕");
         crate::i18n::set_test_language(crate::i18n::Lang::En);
-        assert_eq!(evaluate("10 km to mi").unwrap().detail, "Unit conversion · km → mi");
+        assert_eq!(ev("10 km to mi").unwrap().detail, "Unit conversion · km → mi");
         crate::i18n::set_test_language(crate::i18n::Lang::Nl);
-        assert_eq!(evaluate("255 to hex").unwrap().detail, "Talstelsel omrekenen · hexadecimaal");
+        assert_eq!(ev("255 to hex").unwrap().detail, "Talstelsel omrekenen · hexadecimaal");
     }
 
     #[test]
@@ -1295,8 +1360,8 @@ mod tests {
         ];
         for s in inputs {
             for (i, _) in s.char_indices() {
-                let _ = evaluate(&s[..i]);
-                let _ = evaluate(&s[i..]);
+                let _ = ev(&s[..i]);
+                let _ = ev(&s[i..]);
             }
         }
     }
@@ -1310,7 +1375,7 @@ mod tests {
         let start = std::time::Instant::now();
         for _ in 0..1000 {
             for s in inputs {
-                std::hint::black_box(evaluate(std::hint::black_box(s)));
+                std::hint::black_box(ev(std::hint::black_box(s)));
             }
         }
         let elapsed = start.elapsed();

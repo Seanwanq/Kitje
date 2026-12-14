@@ -193,19 +193,24 @@ pub fn autostart_enabled() -> bool {
     }
 }
 
-/// The command line in the Run value, if there is one.
-pub fn autostart_value() -> Option<String> {
+/// A text value under HKEY_CURRENT_USER.
+pub fn reg_string(path: PCWSTR, name: PCWSTR) -> Option<String> {
     let flags = windows::Win32::System::Registry::RRF_RT_REG_SZ;
     let mut size = 0u32;
     unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, w!("kitje"), flags, None, None, Some(&mut size)).ok().ok()?;
+        RegGetValueW(HKEY_CURRENT_USER, path, name, flags, None, None, Some(&mut size)).ok().ok()?;
         let mut buf = vec![0u16; (size as usize).div_ceil(2)];
-        RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, w!("kitje"), flags, None, Some(buf.as_mut_ptr() as *mut c_void), Some(&mut size))
+        RegGetValueW(HKEY_CURRENT_USER, path, name, flags, None, Some(buf.as_mut_ptr() as *mut c_void), Some(&mut size))
             .ok()
             .ok()?;
         let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         Some(String::from_utf16_lossy(&buf[..len]))
     }
+}
+
+/// The command line in the Run value, if there is one.
+pub fn autostart_value() -> Option<String> {
+    reg_string(RUN_KEY, w!("kitje"))
 }
 
 /// Write (Some) or delete (None) the Run value.

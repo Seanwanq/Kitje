@@ -15,6 +15,8 @@ section = "Taal en regio"
 interface = "Weergavetaal"
 interface_desc = "De taal waarin kitje zijn teksten toont"
 follow_system = "Zelfde als Windows"
+number_format = "Getalnotatie"
+number_format_desc = "Het decimaalteken voor sommen en omrekeningen. Met een komma scheid je functieargumenten met een puntkomma: max(1,5; 2)"
 
 [launcher]
 hint = "Zoek apps, bestanden en opdrachten, of typ een som"

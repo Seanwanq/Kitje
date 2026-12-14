@@ -182,10 +182,61 @@ pub fn apply(setting: &str) {
     set(resolve(setting, &system_language()));
 }
 
+/// The **number format** (GLOSSARY.md): which character marks the decimals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumberFormat {
+    /// `1.5`; a comma may group thousands, `;` or `,` separate function arguments.
+    Dot,
+    /// `1,5`; `;` separates function arguments, nothing groups thousands.
+    Comma,
+}
+
+impl NumberFormat {
+    /// For a setting ("auto", "dot", "comma") and the decimal separator of the Windows regional
+    /// format. Following the system, anything but a comma counts as a point.
+    pub fn resolve(setting: &str, system_decimal: &str) -> NumberFormat {
+        match setting {
+            "dot" => NumberFormat::Dot,
+            "comma" => NumberFormat::Comma,
+            _ if system_decimal.trim() == "," => NumberFormat::Comma,
+            _ => NumberFormat::Dot,
+        }
+    }
+
+    /// The format in use now. Reads the Windows regional format every time, so a change there
+    /// applies without restarting kitje.
+    pub fn current() -> NumberFormat {
+        NumberFormat::resolve(&crate::config::get().number_format, &system_decimal())
+    }
+}
+
+/// The decimal separator of the user's Windows regional format.
+pub fn system_decimal() -> String {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL};
+    // The registry holds what Settings last wrote, so it is current even in a long-running
+    // process; the locale API is the fallback.
+    if let Some(s) = crate::win::reg_string(windows::core::w!("Control Panel\\International"), windows::core::w!("sDecimal")) {
+        return s;
+    }
+    let mut buf = [0u16; 8];
+    let n = unsafe { GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_SDECIMAL, Some(&mut buf)) };
+    String::from_utf16_lossy(&buf[..(n.max(1) as usize - 1)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn number_format_follows_the_system_decimal_separator() {
+        assert_eq!(NumberFormat::resolve("auto", ","), NumberFormat::Comma);
+        assert_eq!(NumberFormat::resolve("auto", "."), NumberFormat::Dot);
+        assert_eq!(NumberFormat::resolve("auto", "\u{66b}"), NumberFormat::Dot); // Arabic decimal sign
+        assert_eq!(NumberFormat::resolve("auto", ""), NumberFormat::Dot);
+        assert_eq!(NumberFormat::resolve("comma", "."), NumberFormat::Comma);
+        assert_eq!(NumberFormat::resolve("dot", ","), NumberFormat::Dot);
+        assert_eq!(NumberFormat::resolve("nonsense", ","), NumberFormat::Comma);
+    }
     #[test]
     fn follows_the_system_language() {
         assert_eq!(resolve("auto", "zh-CN"), Lang::Zh);

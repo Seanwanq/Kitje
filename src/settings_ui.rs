@@ -283,6 +283,16 @@ impl Settings {
                     }
                 });
             });
+            separator(ui, &c);
+            row(ui, &c, &t("language.number_format"), &t("language.number_format_desc"), |ui| {
+                let options = [("auto", t("language.follow_system")), ("dot", "1.5".to_string()), ("comma", "1,5".to_string())];
+                let current = options.iter().find(|(v, _)| *v == self.cfg.number_format).map(|(_, l)| l.clone()).unwrap_or_else(|| options[0].1.clone());
+                egui::ComboBox::from_id_salt("number-format").selected_text(current).width(160.0).show_ui(ui, |ui| {
+                    for (value, label) in &options {
+                        changed |= ui.selectable_value(&mut self.cfg.number_format, value.to_string(), label).changed();
+                    }
+                });
+            });
         });
         if changed {
             // Save right away: the tray and this window switch language at once.
