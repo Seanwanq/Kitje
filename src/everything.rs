@@ -12,11 +12,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::matching::Needle;
 
-// Links the Everything SDK (compiled from source by the -sys crate).
-extern crate everything_sdk_sys;
-
+/// The parts of voidtools' Everything SDK (`vendor/everything-sdk`, built by `build.rs`) that kitje
+/// uses, declared after `Everything.h`.
 mod ffi {
     #![allow(non_snake_case)]
+    #[link(name = "everything-sdk", kind = "static")]
     unsafe extern "system" {
         pub fn Everything_SetSearchW(s: *const u16);
         pub fn Everything_SetMax(max: u32);

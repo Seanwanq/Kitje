@@ -55,8 +55,8 @@ The output is `target\release\kitje.exe` (single file, no runtime needed). Requi
 
 ## Notes
 
-- **Everything must be installed.** At startup kitje runs the Everything client in the background if it isn't running already (the Everything service alone doesn't answer searches). Apps, commands and the calculator work without Everything.
-- If `Alt+Space` is already taken (for example by PowerToys Run), kitje shows a warning. Turn off PowerToys Run, or pick another shortcut in Settings.
+- **Files are searched with Everything.** At startup kitje runs the Everything client in the background if it isn't running already (the Everything service alone doesn't answer searches). Tray menu → Everything troubleshooter checks and fixes the setup, and can install Everything 1.4 with winget. Apps, commands and the calculator work without Everything; Settings → Files can turn Everything off.
+- If `Alt+Space` is already taken (for example by PowerToys Run), kitje sends a notification; clicking it opens Settings, ready for another shortcut.
 - Network use: only the dictionary (text after its prefix, to dict.youdao.com) and currency rates (one download from open.er-api.com). Both go through WinINet and use the system proxy. Both can be turned off.
 - Search runs in stages: apps and commands (local, instant) → files whose names start with the query (~30 ms) → files whose names contain it (~100 ms). If you type another letter mid-search, the old stages are dropped.
 - Developer tools:
@@ -65,4 +65,4 @@ The output is `target\release\kitje.exe` (single file, no runtime needed). Requi
   - `kitje.exe --dict apple` prints a dictionary lookup.
   - `KITJE_TRACE=1` writes timings to `%TEMP%\kitje-trace.log`.
   - `KITJE_HOME=<folder>` uses another settings folder and runs as a separate instance, which is handy for testing next to your normal kitje.
-- `everything-sdk-sys` is GPL-3.0, so this project is GPL-3.0 too (no concern for personal use).
+- kitje is GPL-3.0-or-later. It talks to Everything through voidtools' Everything SDK (MIT), vendored in `vendor/everything-sdk` and compiled by `build.rs`; all its dependencies use permissive licenses.

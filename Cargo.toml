@@ -10,12 +10,14 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "defa
 global-hotkey = "0.11"
 tray-icon = "0.28"
 raw-window-handle = "0.6"
-everything-sdk-sys = "0.0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
 memmap2 = "0.9"
 ib-matcher = { version = "0.4.5", default-features = false, features = ["std", "pinyin", "perf"] }
+
+[build-dependencies]
+cc = "1"
 
 [dependencies.windows]
 version = "0.61"
