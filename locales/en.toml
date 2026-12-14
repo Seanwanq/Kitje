@@ -1,0 +1,16 @@
+# kitje's English interface text. One file per language; every file has the same keys
+# (a test checks). {name} is replaced with the value.
+
+[tray]
+open = "Open kitje\t{hotkey}"
+autostart = "Start with Windows"
+settings = "Settings…"
+edit_config = "Edit settings file"
+reload = "Reload settings"
+quit = "Quit"
+
+[language]
+section = "Language & region"
+interface = "Interface language"
+interface_desc = "The language kitje shows its text in"
+follow_system = "Same as Windows"

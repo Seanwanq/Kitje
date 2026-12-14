@@ -1,0 +1,16 @@
+# kitje 的中文界面文字。每种语言一个文件，键要一一对应（有测试检查）。
+# {name} 会换成实际的值。
+
+[tray]
+open = "打开 kitje\t{hotkey}"
+autostart = "开机启动"
+settings = "设置…"
+edit_config = "编辑配置文件"
+reload = "重新加载设置"
+quit = "退出"
+
+[language]
+section = "语言和区域"
+interface = "界面语言"
+interface_desc = "kitje 显示文字所用的语言"
+follow_system = "跟随系统"

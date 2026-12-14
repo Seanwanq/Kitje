@@ -8,6 +8,7 @@ mod calc;
 mod config;
 mod everything;
 mod history;
+mod i18n;
 mod icons;
 mod ime;
 mod ipc;

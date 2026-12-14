@@ -34,6 +34,8 @@ pub struct Config {
     pub hotkey: String,
     /// "auto", "dark" or "light".
     pub theme: String,
+    /// Interface language: "auto" (same as Windows), "zh", "en" or "nl".
+    pub language: String,
     /// Window width in logical pixels.
     pub width: f32,
     /// Maximum number of result rows (section headers not counted).
@@ -79,6 +81,7 @@ impl Default for Config {
         Self {
             hotkey: "Alt+Space".into(),
             theme: "auto".into(),
+            language: "auto".into(),
             width: 720.0,
             max_results: 9,
             max_apps: 4,
@@ -140,7 +143,17 @@ pub const DEFAULT_EXCLUDES: &[&str] = &[
 const HEADER: &str = "# kitje settings. Change them in the settings window (tray menu → 设置), or edit\n\
 # this file and choose 重新加载设置 in the tray menu.\n\n";
 
-static CONFIG: LazyLock<RwLock<Config>> = LazyLock::new(|| RwLock::new(load_from_disk()));
+static CONFIG: LazyLock<RwLock<Config>> = LazyLock::new(|| {
+    let cfg = load_from_disk();
+    crate::i18n::apply(&cfg.language);
+    RwLock::new(cfg)
+});
+
+/// Make a config the current one, and apply what follows from it right away.
+fn install(cfg: Config) {
+    crate::i18n::apply(&cfg.language);
+    *CONFIG.write().unwrap() = cfg;
+}
 
 pub fn get() -> Config {
     CONFIG.read().unwrap().clone()
@@ -148,7 +161,7 @@ pub fn get() -> Config {
 
 pub fn reload() -> Config {
     let cfg = load_from_disk();
-    *CONFIG.write().unwrap() = cfg.clone();
+    install(cfg.clone());
     cfg
 }
 
@@ -200,7 +213,7 @@ pub fn save(cfg: &Config) -> std::io::Result<()> {
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, format!("{HEADER}{body}"))?;
     std::fs::rename(tmp, &path)?;
-    *CONFIG.write().unwrap() = sanitize(cfg.clone());
+    install(sanitize(cfg.clone()));
     Ok(())
 }
 

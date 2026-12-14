@@ -8,6 +8,7 @@ use eframe::egui::{
 };
 
 use crate::config::{self, Config, Engine};
+use crate::i18n::{Lang, t};
 use crate::item::glyph;
 use crate::style::{self, icon_font};
 use crate::{ipc, tray, win};
@@ -17,6 +18,7 @@ pub const TITLE: &str = "kitje 设置";
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     General,
+    Language,
     Appearance,
     Plugins,
     Web,
@@ -26,6 +28,7 @@ enum Page {
 
 const PAGES: &[(Page, char, &str)] = &[
     (Page::General, glyph::SETTINGS, "通用"),
+    (Page::Language, glyph::LANGUAGE, "语言和区域"),
     (Page::Appearance, glyph::PERSONALIZE, "外观"),
     (Page::Plugins, glyph::APPS, "插件"),
     (Page::Web, glyph::GLOBE, "网页搜索"),
@@ -216,6 +219,7 @@ impl Settings {
             ui.set_width(ui.available_width() - 16.0);
             match self.page {
                 Page::General => self.page_general(ui),
+                Page::Language => self.page_language(ui),
                 Page::Appearance => self.page_appearance(ui),
                 Page::Plugins => self.page_plugins(ui),
                 Page::Web => self.page_web(ui),
@@ -256,6 +260,28 @@ impl Settings {
                 }
             });
         });
+    }
+
+    fn page_language(&mut self, ui: &mut Ui) {
+        let c = Colors::new(self.dark);
+        let mut changed = false;
+        card(ui, &c, |ui| {
+            row(ui, &c, &t("language.interface"), &t("language.interface_desc"), |ui| {
+                let options: Vec<(String, String)> = std::iter::once(("auto".to_string(), t("language.follow_system")))
+                    .chain(Lang::ALL.iter().map(|l| (l.code().to_string(), l.native_name().to_string())))
+                    .collect();
+                let current = options.iter().find(|(v, _)| *v == self.cfg.language).map(|(_, l)| l.clone()).unwrap_or_default();
+                egui::ComboBox::from_id_salt("interface-language").selected_text(current).width(160.0).show_ui(ui, |ui| {
+                    for (value, label) in &options {
+                        changed |= ui.selectable_value(&mut self.cfg.language, value.clone(), label).changed();
+                    }
+                });
+            });
+        });
+        if changed {
+            // Save right away: the tray and this window switch language at once.
+            self.changed_at = Some(Instant::now() - Duration::from_secs(1));
+        }
     }
 
     fn hotkey_control(&mut self, ui: &mut Ui) {

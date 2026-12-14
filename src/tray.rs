@@ -8,6 +8,7 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
+use crate::i18n::{t, tf};
 use crate::{config, win};
 
 thread_local! {
@@ -66,31 +67,53 @@ pub fn register_hotkey() {
     }));
 }
 
+/// The menu items whose text or check mark changes after the settings change.
+struct MenuItems {
+    open: MenuItem,
+    autostart: CheckMenuItem,
+    settings: MenuItem,
+    edit: MenuItem,
+    reload: MenuItem,
+    quit: MenuItem,
+}
+
+impl MenuItems {
+    /// Texts in the current interface language.
+    fn refresh(&self) {
+        self.open.set_text(tf("tray.open", &[("hotkey", &config::get().hotkey)]));
+        self.autostart.set_text(t("tray.autostart"));
+        self.autostart.set_checked(win::autostart_enabled());
+        self.settings.set_text(t("tray.settings"));
+        self.edit.set_text(t("tray.edit_config"));
+        self.reload.set_text(t("tray.reload"));
+        self.quit.set_text(t("tray.quit"));
+    }
+}
+
 thread_local! {
-    static MENU_ITEMS: RefCell<Option<(MenuItem, CheckMenuItem)>> = const { RefCell::new(None) };
+    static MENU_ITEMS: RefCell<Option<MenuItems>> = const { RefCell::new(None) };
 }
 
 /// Settings changed on disk (settings window, or the tray's reload): apply them.
 pub fn reload() {
     let cfg = config::reload();
-    crate::trace(&format!("reload: hotkey {} theme {}", cfg.hotkey, cfg.theme));
+    crate::trace(&format!("reload: hotkey {} theme {} language {}", cfg.hotkey, cfg.theme, cfg.language));
     register_hotkey();
     MENU_ITEMS.with(|m| {
-        if let Some((open, autostart)) = m.borrow().as_ref() {
-            open.set_text(format!("打开 kitje\t{}", config::get().hotkey));
-            autostart.set_checked(win::autostart_enabled());
+        if let Some(items) = m.borrow().as_ref() {
+            items.refresh();
         }
     });
 }
 
 pub fn create() -> Option<TrayIcon> {
     let menu = Menu::new();
-    let open = MenuItem::new(format!("打开 kitje\t{}", config::get().hotkey), true, None);
-    let autostart = CheckMenuItem::new("开机启动", true, win::autostart_enabled(), None);
-    let settings = MenuItem::new("设置…", true, None);
-    let edit = MenuItem::new("编辑配置文件", true, None);
-    let reload_item = MenuItem::new("重新加载设置", true, None);
-    let quit = MenuItem::new("退出", true, None);
+    let open = MenuItem::new(tf("tray.open", &[("hotkey", &config::get().hotkey)]), true, None);
+    let autostart = CheckMenuItem::new(t("tray.autostart"), true, win::autostart_enabled(), None);
+    let settings = MenuItem::new(t("tray.settings"), true, None);
+    let edit = MenuItem::new(t("tray.edit_config"), true, None);
+    let reload_item = MenuItem::new(t("tray.reload"), true, None);
+    let quit = MenuItem::new(t("tray.quit"), true, None);
     let _ = menu.append_items(&[
         &open,
         &PredefinedMenuItem::separator(),
@@ -111,7 +134,7 @@ pub fn create() -> Option<TrayIcon> {
         reload_item.id().clone(),
         quit.id().clone(),
     );
-    MENU_ITEMS.with(|m| *m.borrow_mut() = Some((open, autostart)));
+    MENU_ITEMS.with(|m| *m.borrow_mut() = Some(MenuItems { open, autostart, settings, edit, reload: reload_item, quit }));
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
         if e.id == open_id {
             win::show();

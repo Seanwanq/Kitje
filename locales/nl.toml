@@ -1,0 +1,17 @@
+# Nederlandse interfaceteksten van kitje (eerste versie; wordt voor 1.0 nagekeken).
+# Elk taalbestand heeft dezelfde sleutels (een test controleert dat). {name} wordt
+# vervangen door de waarde.
+
+[tray]
+open = "kitje openen\t{hotkey}"
+autostart = "Starten met Windows"
+settings = "Instellingen…"
+edit_config = "Instellingenbestand bewerken"
+reload = "Instellingen opnieuw laden"
+quit = "Afsluiten"
+
+[language]
+section = "Taal en regio"
+interface = "Weergavetaal"
+interface_desc = "De taal waarin kitje zijn teksten toont"
+follow_system = "Zelfde als Windows"
