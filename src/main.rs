@@ -12,6 +12,7 @@ mod everything;
 mod history;
 mod i18n;
 mod icons;
+mod install;
 mod ime;
 mod ipc;
 mod item;
@@ -83,7 +84,7 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--everything") {
-        troubleshoot_ui::run();
+        troubleshoot_ui::run_window();
         return;
     }
     if args.iter().any(|a| a == "--settings") {

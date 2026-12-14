@@ -8,29 +8,44 @@ use std::time::Duration;
 use eframe::egui::{self, Align, Color32, Layout, Margin, RichText, Ui};
 
 use crate::i18n::t;
-use crate::settings_ui::{Colors, apply_style, card, separator};
-use crate::troubleshoot::{self, Facts, Fix, Line, Status};
+use crate::install::{self, Stage};
 use crate::item::glyph;
+use crate::settings_ui::{Colors, apply_style, card, separator};
 use crate::style::icon_font;
+use crate::troubleshoot::{self, Facts, Fix, Line, Status};
 use crate::{config, style, win};
 
 pub fn title() -> String {
     t("troubleshoot.title")
 }
 
-enum Job {
-    Check,
+/// What a button in the window does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
     Fix(Fix),
+    /// Install Everything 1.4 with winget.
+    Install,
+    OpenDownloadPage,
+}
+
+enum Msg {
+    Facts(Facts),
+    Winget(bool),
+    Stage(Stage),
+    Idle,
 }
 
 struct Troubleshooter {
     colors: Colors,
     facts: Option<Facts>,
     lines: Vec<Line>,
-    /// A fix is running.
+    winget: bool,
+    /// The last install stage, while installing and after a failure.
+    stage: Option<Stage>,
+    /// Something is running; buttons wait.
     busy: bool,
-    jobs: Sender<Job>,
-    results: Receiver<(Facts, bool)>,
+    jobs: Sender<Action>,
+    results: Receiver<Msg>,
 }
 
 impl Troubleshooter {
@@ -39,58 +54,95 @@ impl Troubleshooter {
         let dark = style::is_dark(&config::get());
         let colors = Colors::new(dark);
         apply_style(&cc.egui_ctx, dark, &colors);
-        // One worker owns the SDK; it looks again every second and after each fix.
-        let (jobs, job_rx) = channel::<Job>();
-        let (result_tx, results) = channel();
+        // One worker owns the SDK: it looks again every second, and runs what is clicked.
+        let (jobs, job_rx) = channel::<Action>();
+        let (tx, results) = channel();
         let ctx = cc.egui_ctx.clone();
         std::thread::spawn(move || {
+            let send = |m: Msg| {
+                let ok = tx.send(m).is_ok();
+                ctx.request_repaint();
+                ok
+            };
+            send(Msg::Facts(troubleshoot::gather()));
+            send(Msg::Winget(install::winget_available()));
             loop {
-                let fixing = match job_rx.recv_timeout(Duration::from_secs(1)) {
-                    Ok(Job::Fix(fix)) => {
-                        let _ = result_tx.send((troubleshoot::gather(), true));
-                        ctx.request_repaint();
-                        run_fix(fix);
-                        false
+                match job_rx.recv_timeout(Duration::from_secs(1)) {
+                    Ok(action) => {
+                        run(action, &|stage| {
+                            send(Msg::Stage(stage));
+                        });
+                        send(Msg::Idle);
                     }
-                    Ok(Job::Check) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                     Err(_) => return,
-                };
-                if result_tx.send((troubleshoot::gather(), fixing)).is_err() {
+                }
+                if !send(Msg::Facts(troubleshoot::gather())) {
                     return;
                 }
-                ctx.request_repaint();
             }
         });
-        let _ = jobs.send(Job::Check);
-        Self { colors, facts: None, lines: Vec::new(), busy: false, jobs, results }
+        Self { colors, facts: None, lines: Vec::new(), winget: false, stage: None, busy: false, jobs, results }
+    }
+
+    /// The buttons for a check's fix. Getting Everything means installing it when winget is
+    /// there, with the download page as the other way.
+    fn actions(&self, fix: Fix) -> Vec<Action> {
+        match fix {
+            Fix::Download | Fix::Use14 if self.winget => vec![Action::Install, Action::OpenDownloadPage],
+            Fix::Download | Fix::Use14 => vec![Action::OpenDownloadPage],
+            fix => vec![Action::Fix(fix)],
+        }
     }
 }
 
-fn run_fix(fix: Fix) {
-    match fix {
-        Fix::Start => {
+fn run(action: Action, on_stage: &dyn Fn(Stage)) {
+    match action {
+        Action::Fix(Fix::Start) => {
             troubleshoot::start();
         }
-        Fix::Restart => {
+        Action::Fix(Fix::Restart) => {
             troubleshoot::restart();
         }
-        Fix::Download | Fix::Use14 => {
+        Action::Fix(Fix::Download | Fix::Use14) | Action::OpenDownloadPage => {
             win::open(troubleshoot::DOWNLOAD_URL);
+        }
+        Action::Install => {
+            let _ = install::install_everything(on_stage);
         }
     }
     // Give Everything a moment to open its window before looking again.
     std::thread::sleep(Duration::from_millis(1200));
 }
 
+fn label(action: Action) -> String {
+    match action {
+        Action::Fix(fix) => t(fix.label_key()),
+        Action::Install => t("install.button"),
+        Action::OpenDownloadPage => t("troubleshoot.fix_download"),
+    }
+}
+
 impl eframe::App for Troubleshooter {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        while let Ok((facts, busy)) = self.results.try_recv() {
-            self.lines = troubleshoot::diagnose(&facts);
-            self.facts = Some(facts);
-            self.busy = busy;
+        while let Ok(msg) = self.results.try_recv() {
+            match msg {
+                Msg::Facts(facts) => {
+                    self.lines = troubleshoot::diagnose(&facts);
+                    self.facts = Some(facts);
+                }
+                Msg::Winget(w) => self.winget = w,
+                Msg::Stage(s) => self.stage = Some(s),
+                Msg::Idle => {
+                    self.busy = false;
+                    if self.stage == Some(Stage::Done) {
+                        self.stage = None;
+                    }
+                }
+            }
         }
         let c = &self.colors;
-        let mut fix_clicked = None;
+        let mut clicked = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(c.bg).inner_margin(Margin::symmetric(24, 20)))
             .show(ui, |ui| {
@@ -106,24 +158,45 @@ impl eframe::App for Troubleshooter {
                         if i > 0 {
                             separator(ui, c);
                         }
-                        if let Some(fix) = line_ui(ui, c, line, self.facts.as_ref(), self.busy) {
-                            fix_clicked = Some(fix);
+                        let actions = line.fix.map(|f| self.actions(f)).unwrap_or_default();
+                        if let Some(a) = line_ui(ui, c, line, self.facts.as_ref(), &actions, self.busy) {
+                            clicked = Some(a);
                         }
                     }
                 });
-                if troubleshoot::all_ok(&self.lines) {
+                if let Some(stage) = &self.stage {
+                    stage_ui(ui, c, stage);
+                } else if troubleshoot::all_ok(&self.lines) {
                     ui.label(RichText::new(t("troubleshoot.all_ok")).color(Color32::from_rgb(48, 176, 82)));
                 }
             });
-        if let Some(fix) = fix_clicked {
+        if let Some(action) = clicked {
             self.busy = true;
-            let _ = self.jobs.send(Job::Fix(fix));
+            if action == Action::Install {
+                self.stage = Some(Stage::Preparing);
+            }
+            let _ = self.jobs.send(action);
         }
     }
 }
 
-/// One check: mark, title and note on the left, its fix on the right. Returns a clicked fix.
-fn line_ui(ui: &mut Ui, c: &Colors, line: &Line, facts: Option<&Facts>, busy: bool) -> Option<Fix> {
+/// The install stage, with a progress bar while downloading.
+pub fn stage_ui(ui: &mut Ui, c: &Colors, stage: &Stage) {
+    let failed = matches!(stage, Stage::Failed(_));
+    let color = if failed { Color32::from_rgb(230, 80, 70) } else { c.text };
+    ui.horizontal(|ui| {
+        if !failed && *stage != Stage::Done {
+            ui.spinner();
+        }
+        ui.label(RichText::new(t(stage.text_key())).color(color));
+    });
+    if let Stage::Downloading(Some(p)) = stage {
+        ui.add(egui::ProgressBar::new(*p as f32 / 100.0).show_percentage().desired_height(6.0));
+    }
+}
+
+/// One check: mark, title and note on the left, its buttons on the right. Returns a click.
+fn line_ui(ui: &mut Ui, c: &Colors, line: &Line, facts: Option<&Facts>, actions: &[Action], busy: bool) -> Option<Action> {
     let (mark, color) = match line.status {
         Status::Ok => (glyph::CHECK, Color32::from_rgb(48, 176, 82)),
         Status::Failed => (glyph::CLOSE, Color32::from_rgb(230, 80, 70)),
@@ -149,19 +222,26 @@ fn line_ui(ui: &mut Ui, c: &Colors, line: &Line, facts: Option<&Facts>, busy: bo
                 ui.label(RichText::new(note).color(c.dim).size(12.0));
             }
         });
-        if let Some(fix) = line.fix {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add_enabled(!busy, egui::Button::new(t(fix.label_key()))).clicked() {
-                    clicked = Some(fix);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // Right to left: the first (recommended) action ends up rightmost.
+            for (i, &action) in actions.iter().enumerate() {
+                let primary = i == 0 && actions.len() > 1;
+                let text = RichText::new(label(action));
+                let mut button = egui::Button::new(if primary { text.color(Color32::WHITE) } else { text });
+                if primary {
+                    button = button.fill(c.accent);
                 }
-            });
-        }
+                if ui.add_enabled(!busy, button).clicked() {
+                    clicked = Some(action);
+                }
+            }
+        });
     });
     clicked
 }
 
 /// `kitje --everything`
-pub fn run() {
+pub fn run_window() {
     if !win::acquire_mutex("everything") {
         win::focus_window_titled(&title());
         return;
@@ -170,8 +250,8 @@ pub fn run() {
         viewport: egui::ViewportBuilder::default()
             .with_title(title())
             .with_app_id("kitje-everything")
-            .with_inner_size([560.0, 440.0])
-            .with_min_inner_size([460.0, 400.0]),
+            .with_inner_size([600.0, 460.0])
+            .with_min_inner_size([500.0, 420.0]),
         renderer: eframe::Renderer::Glow,
         centered: true,
         ..Default::default()
