@@ -1,0 +1,377 @@
+//! Win32 plumbing: showing/hiding the launcher window, theme, autostart, launching files.
+
+use std::ffi::c_void;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ, RRF_RT_REG_DWORD, RegCloseKey,
+    RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
+};
+use windows::Win32::System::Threading::{AttachThreadInput, CreateMutexW, GetCurrentProcess, GetCurrentThreadId, SetProcessWorkingSetSize};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, IsWindowVisible,
+    MB_ICONWARNING, MB_OK, MessageBoxW, SW_HIDE, SW_SHOWNORMAL, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
+    SetWindowPos, ShowWindow, BringWindowToTop,
+};
+use windows::core::{HSTRING, PCWSTR, w};
+
+static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+static SHOW_PENDING: AtomicBool = AtomicBool::new(false);
+static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
+
+fn hwnd() -> Option<HWND> {
+    match HWND_RAW.load(Ordering::Relaxed) {
+        0 => None,
+        v => Some(HWND(v as *mut c_void)),
+    }
+}
+
+/// Called once the window exists.
+pub fn init(hwnd: isize, ctx: eframe::egui::Context) {
+    HWND_RAW.store(hwnd, Ordering::Relaxed);
+    let _ = CTX.set(ctx);
+}
+
+pub fn is_shown() -> bool {
+    hwnd().is_some_and(|h| unsafe { IsWindowVisible(h) }.as_bool())
+}
+
+fn is_foreground() -> bool {
+    hwnd().is_some_and(|h| unsafe { GetForegroundWindow() } == h)
+}
+
+/// The global shortcut: open the launcher, or close it if it is already in front.
+pub fn toggle() {
+    if is_shown() && is_foreground() {
+        hide();
+    } else {
+        show();
+    }
+}
+
+pub fn show() {
+    let Some(h) = hwnd() else { return };
+    unsafe {
+        // Centre horizontally on the monitor under the mouse, a little above the middle.
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+        let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut rect = RECT::default();
+        let _ = GetWindowRect(h, &mut rect);
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let work = info.rcWork;
+            let w = rect.right - rect.left;
+            let x = work.left + ((work.right - work.left) - w) / 2;
+            let y = work.top + (work.bottom - work.top) * 22 / 100;
+            let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+        } else {
+            let _ = ShowWindow(h, SW_SHOWNORMAL);
+        }
+        force_foreground(h);
+    }
+    SHOW_PENDING.store(true, Ordering::Relaxed);
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
+}
+
+pub fn hide() {
+    if let Some(h) = hwnd() {
+        unsafe {
+            let _ = ShowWindow(h, SW_HIDE);
+        }
+    }
+    // While waiting in the tray, give memory back (mostly the GPU driver's); it pages
+    // back in quickly from the standby list on the next show.
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        if !is_shown() {
+            unsafe {
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
+        }
+    });
+}
+
+/// True once after each `show()`, so the UI can reset focus and selection.
+pub fn take_show_pending() -> bool {
+    SHOW_PENDING.swap(false, Ordering::Relaxed)
+}
+
+unsafe fn force_foreground(h: HWND) {
+    unsafe {
+        if SetForegroundWindow(h).as_bool() && GetForegroundWindow() == h {
+            return;
+        }
+        // Windows only lets the foreground process hand out focus. Borrow its input queue.
+        let fg = GetForegroundWindow();
+        let fg_thread = GetWindowThreadProcessId(fg, None);
+        let me = GetCurrentThreadId();
+        if fg_thread != 0 && fg_thread != me {
+            let _ = AttachThreadInput(me, fg_thread, true);
+            let _ = BringWindowToTop(h);
+            let _ = SetForegroundWindow(h);
+            let _ = AttachThreadInput(me, fg_thread, false);
+        }
+    }
+}
+
+/// Rounded corners, the acrylic backdrop and the dark/light frame.
+/// Returns whether the blurred backdrop is available.
+pub fn style_window(dark: bool) -> bool {
+    let Some(h) = hwnd() else { return false };
+    unsafe {
+        let set = |attr: i32, value: u32| {
+            DwmSetWindowAttribute(
+                h,
+                DWMWINDOWATTRIBUTE(attr),
+                &value as *const u32 as *const c_void,
+                size_of::<u32>() as u32,
+            )
+            .is_ok()
+        };
+        set(20, dark as u32); // DWMWA_USE_IMMERSIVE_DARK_MODE
+        set(33, 2); // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
+        set(38, 3) // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW (acrylic)
+    }
+}
+
+fn reg_dword(path: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let mut value: u32 = 0;
+    let mut size = size_of::<u32>() as u32;
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            path,
+            name,
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut value as *mut u32 as *mut c_void),
+            Some(&mut size),
+        )
+    };
+    ok.is_ok().then_some(value)
+}
+
+pub fn system_prefers_dark() -> bool {
+    reg_dword(
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        w!("AppsUseLightTheme"),
+    )
+    .map(|v| v == 0)
+    .unwrap_or(true)
+}
+
+/// The Windows accent colour as RGB.
+pub fn accent_color() -> Option<[u8; 3]> {
+    // Stored as 0xAABBGGRR.
+    let v = reg_dword(w!("Software\\Microsoft\\Windows\\DWM"), w!("AccentColor"))?;
+    Some([(v & 0xff) as u8, ((v >> 8) & 0xff) as u8, ((v >> 16) & 0xff) as u8])
+}
+
+const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+
+pub fn autostart_enabled() -> bool {
+    let mut size = 0u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            w!("kitje"),
+            windows::Win32::System::Registry::RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut size),
+        )
+        .is_ok()
+    }
+}
+
+pub fn set_autostart(enable: bool) {
+    unsafe {
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, None, KEY_SET_VALUE | KEY_READ, &mut key).is_err() {
+            return;
+        }
+        if enable {
+            if let Ok(exe) = std::env::current_exe() {
+                let value = format!("\"{}\"", exe.display());
+                let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+                let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
+                let _ = RegSetValueExW(key, w!("kitje"), None, REG_SZ, Some(bytes));
+            }
+        } else {
+            let _ = RegDeleteValueW(key, w!("kitje"));
+        }
+        let _ = RegCloseKey(key);
+    }
+}
+
+/// Returns false if another kitje is already running.
+pub fn acquire_single_instance() -> bool {
+    acquire_mutex("launcher")
+}
+
+/// One named mutex per role ("launcher", "settings"), per settings folder.
+pub fn acquire_mutex(role: &str) -> bool {
+    let name = HSTRING::from(format!("Local\\kitje-{role}-single-instance{}", crate::config::instance_tag()));
+    unsafe {
+        let handle = CreateMutexW(None, true, &name);
+        let already = windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS;
+        // The handle is intentionally leaked: it must live as long as the process.
+        handle.is_ok() && !already
+    }
+}
+
+/// Open a file, folder, shortcut or `shell:AppsFolder\…` app the way Explorer would.
+pub fn open(path: &str) -> bool {
+    shell_execute(path, w!("open"))
+}
+
+pub fn open_as_admin(path: &str) -> bool {
+    shell_execute(path, w!("runas"))
+}
+
+fn shell_execute(path: &str, verb: PCWSTR) -> bool {
+    let dir = if path.starts_with("shell:") || path.contains("://") {
+        None
+    } else {
+        std::path::Path::new(path).parent().map(|p| p.to_string_lossy().to_string())
+    };
+    let file = HSTRING::from(path);
+    let dir_h = dir.map(|d| HSTRING::from(d.as_str()));
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            verb,
+            &file,
+            PCWSTR::null(),
+            dir_h.as_ref().map(|d| PCWSTR(d.as_ptr())).unwrap_or(PCWSTR::null()),
+            SW_SHOWNORMAL,
+        )
+    };
+    result.0 as isize > 32
+}
+
+/// Start a program with arguments (e.g. `rundll32.exe sysdm.cpl,EditEnvironmentVariables`).
+pub fn launch(exe: &str, args: &str) -> bool {
+    let file = HSTRING::from(exe);
+    let params = HSTRING::from(args);
+    let r = unsafe { ShellExecuteW(None, w!("open"), &file, &params, PCWSTR::null(), SW_SHOWNORMAL) };
+    r.0 as isize > 32
+}
+
+/// Run a command line in a new console that stays open, in the user's home folder.
+pub fn run_command(cmd: &str, shell: &str, admin: bool) -> bool {
+    let (exe, args) = match shell.to_ascii_lowercase().as_str() {
+        "powershell" => ("powershell.exe", format!("-NoExit -Command {cmd}")),
+        "pwsh" => ("pwsh.exe", format!("-NoExit -Command {cmd}")),
+        _ => ("cmd.exe", format!("/k {cmd}")),
+    };
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    let (file, params, dir) = (HSTRING::from(exe), HSTRING::from(args), HSTRING::from(home));
+    let verb = if admin { w!("runas") } else { w!("open") };
+    let r = unsafe { ShellExecuteW(None, verb, &file, &params, &dir, SW_SHOWNORMAL) };
+    r.0 as isize > 32
+}
+
+/// Lock, sleep, shut down …
+pub fn system(cmd: crate::item::SysCmd) {
+    use crate::item::SysCmd::*;
+    use windows::Win32::System::Power::SetSuspendState;
+    use windows::Win32::System::Shutdown::LockWorkStation;
+    use windows::Win32::UI::Shell::SHEmptyRecycleBinW;
+    let shutdown = |args: &[&str]| {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = std::process::Command::new("shutdown.exe").args(args).creation_flags(CREATE_NO_WINDOW).spawn();
+    };
+    unsafe {
+        match cmd {
+            Lock => {
+                let _ = LockWorkStation();
+            }
+            Sleep => {
+                SetSuspendState(false, false, false);
+            }
+            Hibernate => {
+                SetSuspendState(true, false, false);
+            }
+            Shutdown => shutdown(&["/s", "/t", "0"]),
+            Restart => shutdown(&["/r", "/t", "0"]),
+            SignOut => shutdown(&["/l"]),
+            // Windows asks for confirmation itself.
+            EmptyRecycleBin => {
+                let _ = SHEmptyRecycleBinW(None, PCWSTR::null(), 0);
+            }
+            KitjeSettings => open_settings(),
+            KitjeReload | KitjeQuit => {}
+        }
+    }
+}
+
+/// Open the settings window (a second kitje process).
+pub fn open_settings() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg("--settings").spawn();
+    }
+}
+
+/// Bring a window with this exact title to the front. False if there is none.
+pub fn focus_window_titled(title: &str) -> bool {
+    unsafe {
+        match FindWindowW(PCWSTR::null(), &HSTRING::from(title)) {
+            Ok(h) if !h.is_invalid() => {
+                if windows::Win32::UI::WindowsAndMessaging::IsIconic(h).as_bool() {
+                    let _ = ShowWindow(h, windows::Win32::UI::WindowsAndMessaging::SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(h);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Show the item selected in Explorer.
+pub fn reveal(path: &str) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
+}
+
+/// A warning dialog on its own thread, so kitje keeps starting while it is open.
+pub fn message_box(text: &str) {
+    let text = text.to_string();
+    std::thread::spawn(move || {
+        let text = HSTRING::from(text.as_str());
+        unsafe {
+            MessageBoxW(None, &text, w!("kitje"), MB_OK | MB_ICONWARNING);
+        }
+    });
+}
+
+/// Everything's search client listens on this window; the service alone doesn't answer searches.
+pub fn everything_running() -> bool {
+    unsafe { FindWindowW(w!("EVERYTHING_TASKBAR_NOTIFICATION"), PCWSTR::null()) }.is_ok_and(|h| !h.is_invalid())
+}
+
+/// Start Everything (in the background, tray only) if it is installed in a usual place.
+pub fn start_everything() -> bool {
+    let candidates = [
+        r"C:\Program Files\Everything\Everything.exe",
+        r"C:\Program Files (x86)\Everything\Everything.exe",
+        r"C:\Program Files\Everything 1.5a\Everything64.exe",
+    ];
+    for c in candidates {
+        if std::path::Path::new(c).exists() {
+            return std::process::Command::new(c).arg("-startup").spawn().is_ok();
+        }
+    }
+    false
+}

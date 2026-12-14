@@ -1,0 +1,169 @@
+//! Tray icon with a small menu, and the global shortcut.
+
+use std::cell::RefCell;
+use std::str::FromStr;
+
+use global_hotkey::hotkey::HotKey;
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+use crate::{config, win};
+
+thread_local! {
+    static HOTKEYS: RefCell<Option<(GlobalHotKeyManager, Option<HotKey>)>> = const { RefCell::new(None) };
+}
+
+/// Accepts "Alt+Space", "ctrl + shift + k", "Win+S" …
+pub fn parse_hotkey(text: &str) -> Option<HotKey> {
+    let normalized: String = text
+        .split('+')
+        .map(|p| match p.trim().to_ascii_lowercase().as_str() {
+            "win" | "windows" | "meta" | "cmd" => "super".to_string(),
+            "ctrl" | "control" => "control".to_string(),
+            other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("+");
+    HotKey::from_str(&normalized).ok()
+}
+
+/// Register (or re-register) the shortcut from the config. Must run on the UI thread.
+pub fn register_hotkey() {
+    let wanted = config::get().hotkey;
+    HOTKEYS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            match GlobalHotKeyManager::new() {
+                Ok(m) => *slot = Some((m, None)),
+                Err(e) => {
+                    win::message_box(&format!("Could not set up global shortcuts: {e}"));
+                    return;
+                }
+            }
+        }
+        let (manager, current) = slot.as_mut().unwrap();
+        if let Some(old) = current.take() {
+            let _ = manager.unregister(old);
+        }
+        let Some(hotkey) = parse_hotkey(&wanted) else {
+            win::message_box(&format!("\"{wanted}\" is not a shortcut kitje understands.\nExample: Alt+Space"));
+            return;
+        };
+        match manager.register(hotkey) {
+            Ok(()) => *current = Some(hotkey),
+            Err(e) => win::message_box(&format!(
+                "无法注册快捷键 {wanted}：{e}\n\n可能被别的程序（比如 PowerToys Run）占用了。\
+                 请在托盘菜单 → 设置 里换一个快捷键。"
+            )),
+        }
+    });
+
+    GlobalHotKeyEvent::set_event_handler(Some(|e: GlobalHotKeyEvent| {
+        if e.state == HotKeyState::Pressed {
+            win::toggle();
+        }
+    }));
+}
+
+thread_local! {
+    static MENU_ITEMS: RefCell<Option<(MenuItem, CheckMenuItem)>> = const { RefCell::new(None) };
+}
+
+/// Settings changed on disk (settings window, or the tray's reload): apply them.
+pub fn reload() {
+    let cfg = config::reload();
+    crate::trace(&format!("reload: hotkey {} theme {}", cfg.hotkey, cfg.theme));
+    register_hotkey();
+    MENU_ITEMS.with(|m| {
+        if let Some((open, autostart)) = m.borrow().as_ref() {
+            open.set_text(format!("打开 kitje\t{}", config::get().hotkey));
+            autostart.set_checked(win::autostart_enabled());
+        }
+    });
+}
+
+pub fn create() -> Option<TrayIcon> {
+    let menu = Menu::new();
+    let open = MenuItem::new(format!("打开 kitje\t{}", config::get().hotkey), true, None);
+    let autostart = CheckMenuItem::new("开机启动", true, win::autostart_enabled(), None);
+    let settings = MenuItem::new("设置…", true, None);
+    let edit = MenuItem::new("编辑配置文件", true, None);
+    let reload_item = MenuItem::new("重新加载设置", true, None);
+    let quit = MenuItem::new("退出", true, None);
+    let _ = menu.append_items(&[
+        &open,
+        &PredefinedMenuItem::separator(),
+        &settings,
+        &autostart,
+        &PredefinedMenuItem::separator(),
+        &edit,
+        &reload_item,
+        &PredefinedMenuItem::separator(),
+        &quit,
+    ]);
+
+    let (open_id, auto_id, settings_id, edit_id, reload_id, quit_id) = (
+        open.id().clone(),
+        autostart.id().clone(),
+        settings.id().clone(),
+        edit.id().clone(),
+        reload_item.id().clone(),
+        quit.id().clone(),
+    );
+    MENU_ITEMS.with(|m| *m.borrow_mut() = Some((open, autostart)));
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
+        if e.id == open_id {
+            win::show();
+        } else if e.id == auto_id {
+            win::set_autostart(!win::autostart_enabled());
+        } else if e.id == settings_id {
+            win::open_settings();
+        } else if e.id == edit_id {
+            let path = config::ensure_file();
+            if !win::open(&path.to_string_lossy()) {
+                let _ = std::process::Command::new("notepad.exe").arg(path).spawn();
+            }
+        } else if e.id == reload_id {
+            reload();
+        } else if e.id == quit_id {
+            std::process::exit(0);
+        }
+    })));
+
+    TrayIconEvent::set_event_handler(Some(|e: TrayIconEvent| {
+        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+            win::show();
+        }
+    }));
+
+    TrayIconBuilder::new()
+        .with_menu(Box::new(menu))
+        .with_tooltip("kitje")
+        .with_icon(magnifier_icon())
+        .build()
+        .ok()
+}
+
+/// A white magnifying glass, drawn in code so there is no asset to ship.
+fn magnifier_icon() -> Icon {
+    const N: usize = 32;
+    let mut rgba = vec![0u8; N * N * 4];
+    let (cx, cy, r) = (13.0f32, 13.0f32, 8.5f32);
+    for y in 0..N {
+        for x in 0..N {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let ring = ((fx - cx).hypot(fy - cy) - r).abs() - 1.8;
+            // Handle: segment from the ring towards the bottom-right corner.
+            let (ax, ay, bx, by) = (19.5f32, 19.5f32, 28.0f32, 28.0f32);
+            let t = (((fx - ax) * (bx - ax) + (fy - ay) * (by - ay)) / ((bx - ax).powi(2) + (by - ay).powi(2)))
+                .clamp(0.0, 1.0);
+            let handle = (fx - (ax + t * (bx - ax))).hypot(fy - (ay + t * (by - ay))) - 2.6;
+            let dist = ring.min(handle);
+            let alpha = (0.5 - dist).clamp(0.0, 1.0);
+            let i = (y * N + x) * 4;
+            rgba[i..i + 4].copy_from_slice(&[255, 255, 255, (alpha * 255.0) as u8]);
+        }
+    }
+    Icon::from_rgba(rgba, N as u32, N as u32).expect("valid icon")
+}
