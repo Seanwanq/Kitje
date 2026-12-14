@@ -1,0 +1,35 @@
+# Changelog
+
+All notable changes to kitje are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and kitje uses
+[Semantic Versioning](https://semver.org/).
+
+When releasing, rename **Unreleased** to the new version and date, for example
+`## [0.9.0] - 2027-01-15`. The release workflow copies that section into the draft
+release and fails if the tagged version has no section here.
+
+## [Unreleased]
+
+### Added
+
+- Interface in Chinese, English and Dutch, following the Windows display language;
+  the tray menu can switch it.
+- System commands and Settings pages can be found by their name in any of the three languages.
+- Names with Chinese characters can be found by their pinyin.
+- The calculator follows the Windows decimal separator (a decimal comma where that is usual).
+- Currency conversion to your local currency, with currency names in three languages.
+- Problems with the shortcut (for example, taken by PowerToys Run) are reported as Windows
+  notifications; clicking one opens Settings.
+- Everything troubleshooter (tray menu): checks the Everything setup step by step, fixes
+  what it can, and can install Everything with winget.
+- kitje can run without Everything (Settings → Files), and notifies once when Everything stops
+  working.
+- Version, product name and icon in the exe's file properties.
+
+### Changed
+
+- The window keeps its height while an IME is composing.
+- Result icons are loaded at their exact size on screen.
+- Starting kitje points the "start with Windows" entry at the current exe.
+- kitje compiles voidtools' Everything SDK (MIT) itself instead of depending on
+  `everything-sdk-sys` (GPL-3.0).

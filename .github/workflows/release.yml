@@ -1,0 +1,88 @@
+# Pushing a tag vX.Y.Z builds kitje and creates a draft GitHub release for the author to check
+# and publish by hand. Nothing is signed and there is no installer yet.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # A fixed image, not windows-latest, so a release does not change under us.
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+
+      - name: Check the tag against the version in Cargo.toml
+        id: version
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object name -eq 'kitje' | Select-Object -ExpandProperty version
+          if ($env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match the version in Cargo.toml ($version): tag v$version, or change Cargo.toml."
+          }
+          # Below 1.0, and any x.y.z-something, is a pre-release.
+          $pre = $version.StartsWith('0.') -or $version.Contains('-')
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$($pre.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - name: Take the release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $lines = Get-Content CHANGELOG.md
+          $start = [array]::FindIndex($lines, [Predicate[string]] { param($l) $l.StartsWith("## [$env:VERSION]") })
+          if ($start -lt 0) { throw "CHANGELOG.md has no section '## [$env:VERSION]'." }
+          $notes = for ($i = $start + 1; $i -lt $lines.Count -and -not $lines[$i].StartsWith('## ['); $i++) { $lines[$i] }
+          $text = ($notes -join "`n").Trim()
+          if (-not $text) { throw "The CHANGELOG.md section for $env:VERSION is empty." }
+          Set-Content release-notes.md $text -Encoding utf8NoBOM
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Third-party notices
+        run: |
+          cargo install cargo-about --locked --version 0.9.3 --features cli
+          # Fails when a dependency's license is not accepted in about.toml.
+          cargo about generate --locked --fail --output-file THIRD-PARTY-NOTICES.txt about.hbs
+
+      - name: Package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $name = "kitje-$env:VERSION-x64"
+          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          Copy-Item target/release/kitje.exe "dist/$name/"
+          Copy-Item LICENSE "dist/$name/LICENSE.txt"
+          Copy-Item THIRD-PARTY-NOTICES.txt "dist/$name/"
+          Compress-Archive -Path "dist/$name/*" -DestinationPath "dist/$name.zip"
+          $sums = Get-ChildItem dist -File | Where-Object Extension -ne '.txt' | Sort-Object Name |
+            ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS.txt", ($sums -join "`n") + "`n")
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          $flags = @('--draft', '--verify-tag', '--title', "kitje $env:VERSION", '--notes-file', 'release-notes.md')
+          if ($env:PRERELEASE -eq 'true') { $flags += '--prerelease' }
+          gh release create $env:GITHUB_REF_NAME @flags "dist/kitje-$env:VERSION-x64.zip" dist/SHA256SUMS.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -1,0 +1,5 @@
+# The Rust release kitje is built with, locally and in CI. Bump it on purpose.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
