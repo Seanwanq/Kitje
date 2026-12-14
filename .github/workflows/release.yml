@@ -47,6 +47,8 @@ jobs:
           $notes = for ($i = $start + 1; $i -lt $lines.Count -and -not $lines[$i].StartsWith('## ['); $i++) { $lines[$i] }
           $text = ($notes -join "`n").Trim()
           if (-not $text) { throw "The CHANGELOG.md section for $env:VERSION is empty." }
+          # SignPath Foundation asks for this link on every release page.
+          $text += "`n`n---`n`n[Code signing policy](https://github.com/Seanwanq/Kitje/blob/main/CODE_SIGNING_POLICY.md)"
           Set-Content release-notes.md $text -Encoding utf8NoBOM
 
       - name: Test
