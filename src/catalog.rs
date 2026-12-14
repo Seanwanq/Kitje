@@ -56,7 +56,7 @@ pub const SYSTEM: &[Command] = &[
     cmd(SysCmd::Hibernate, n("休眠", "Hibernate", "Sluimerstand"), CONFIRM, glyph::MOON, Tint::Purple, &[]),
     cmd(SysCmd::Shutdown, n("关机", "Shut down", "Afsluiten"), CONFIRM, glyph::POWER, Tint::Red, &["shutdown", "power off", "uitschakelen"]),
     cmd(SysCmd::Restart, n("重启", "Restart", "Opnieuw opstarten"), CONFIRM, glyph::RESTART, Tint::Orange, &["重新启动", "reboot", "herstarten"]),
-    cmd(SysCmd::SignOut, n("注销", "Sign out", "Afmelden"), CONFIRM, glyph::SIGN_OUT, Tint::Gray, &["登出", "log off", "logout", "log out", "uitloggen"]),
+    cmd(SysCmd::SignOut, n("注销", "Sign out", "Afmelden"), CONFIRM, glyph::SIGN_OUT, Tint::Gray, &["退出登录", "登出", "log off", "logout", "log out", "uitloggen"]),
     cmd(SysCmd::EmptyRecycleBin, n("清空回收站", "Empty Recycle Bin", "Prullenbak leegmaken"), SYS, glyph::DELETE, Tint::Red, &["empty trash", "recycle bin"]),
 ];
 
@@ -99,10 +99,10 @@ const fn page(names: Names, target: &'static str, glyph: char, keywords: &'stati
 
 pub const SETTINGS: &[Page] = &[
     page(n("屏幕", "Display", "Beeldscherm"), "ms-settings:display", glyph::DISPLAY, &["显示", "分辨率", "resolution", "缩放", "scale", "亮度", "brightness", "resolutie", "helderheid", "schaal"]),
-    page(n("夜间模式", "Night light", "Nachtlampje"), "ms-settings:nightlight", glyph::DISPLAY, &["护眼"]),
+    page(n("夜间模式", "Night light", "Nachtlampje"), "ms-settings:nightlight", glyph::DISPLAY, &["护眼", "nachtlamp"]),
     page(n("声音", "Sound", "Geluid"), "ms-settings:sound", glyph::VOLUME, &["音量", "volume", "音频", "audio", "麦克风", "microphone", "microfoon"]),
     page(n("通知", "Notifications", "Meldingen"), "ms-settings:notifications", glyph::BELL, &["勿扰", "do not disturb", "niet storen"]),
-    page(n("电源和电池", "Power & battery", "Energiebeheer en batterij"), "ms-settings:powersleep", glyph::BATTERY, &["power", "battery", "电池", "电源", "节能", "batterij", "energie"]),
+    page(n("电源和电池", "Power & battery", "Aan/uit en accu"), "ms-settings:powersleep", glyph::BATTERY, &["power", "battery", "电池", "电源", "节能", "aan/uit", "accu", "batterij", "energie"]),
     page(n("存储", "Storage", "Opslag"), "ms-settings:storagesense", glyph::DRIVE, &["磁盘空间", "disk space", "schijfruimte"]),
     page(n("多任务处理", "Multitasking", "Multitasking"), "ms-settings:multitasking", glyph::WINDOW, &["贴靠", "snap", "虚拟桌面", "virtual desktops", "virtuele bureaubladen"]),
     page(n("剪贴板", "Clipboard", "Klembord"), "ms-settings:clipboard", glyph::CLIPBOARD, &["剪贴板历史", "clipboard history"]),
@@ -121,17 +121,17 @@ pub const SETTINGS: &[Page] = &[
     page(n("主题", "Themes", "Thema's"), "ms-settings:themes", glyph::PERSONALIZE, &["theme", "thema"]),
     page(n("任务栏", "Taskbar", "Taakbalk"), "ms-settings:taskbar", glyph::APPS, &[]),
     page(n("字体", "Fonts", "Lettertypen"), "ms-settings:fonts", glyph::FONT, &["font"]),
-    page(n("已安装的应用", "Installed apps", "Geïnstalleerde apps"), "ms-settings:appsfeatures", glyph::APPS, &["安装的应用", "apps", "卸载", "uninstall", "应用和功能", "programs", "verwijderen"]),
+    page(n("安装的应用", "Installed apps", "Geïnstalleerde apps"), "ms-settings:appsfeatures", glyph::APPS, &["已安装的应用", "apps", "卸载", "uninstall", "应用和功能", "programs", "verwijderen"]),
     page(n("默认应用", "Default apps", "Standaard-apps"), "ms-settings:defaultapps", glyph::APPS, &["默认程序", "打开方式", "standaardapps"]),
     page(n("启动", "Startup", "Opstarten"), "ms-settings:startupapps", glyph::APPS, &["启动应用", "startup apps", "开机启动", "自启动", "opstart-apps"]),
-    page(n("账户信息", "Your info", "Uw gegevens"), "ms-settings:yourinfo", glyph::PERSON, &["account", "账户", "账号", "je gegevens"]),
+    page(n("你的信息", "Your info", "Uw info"), "ms-settings:yourinfo", glyph::PERSON, &["账户信息", "account", "账户", "账号", "uw gegevens", "je gegevens"]),
     page(n("登录选项", "Sign-in options", "Aanmeldingsopties"), "ms-settings:signinoptions", glyph::LOCK, &["密码", "password", "pin", "windows hello", "wachtwoord"]),
     page(n("日期和时间", "Date & time", "Datum en tijd"), "ms-settings:dateandtime", glyph::CLOCK, &["date", "time", "时间", "日期", "时区", "time zone", "tijdzone"]),
     page(n("语言和区域", "Language & region", "Taal en regio"), "ms-settings:regionlanguage", glyph::LANGUAGE, &["language", "region", "语言", "区域", "输入法", "ime", "taal"]),
     page(n("Windows 更新", "Windows Update", "Windows Update"), "ms-settings:windowsupdate", glyph::UPDATE, &["更新", "update", "系统更新", "bijwerken"]),
     page(n("隐私和安全性", "Privacy & security", "Privacy en beveiliging"), "ms-settings:privacy", glyph::SHIELD, &["隐私", "安全", "security", "权限", "permissions", "machtigingen"]),
     page(n("Windows 安全中心", "Windows Security", "Windows-beveiliging"), "windowsdefender:", glyph::SHIELD, &["defender", "杀毒", "防火墙", "firewall", "antivirus"]),
-    page(n("开发者选项", "For developers", "Voor ontwikkelaars"), "ms-settings:developers", glyph::CODE, &["developer mode", "开发人员", "开发者模式", "ontwikkelaarsmodus"]),
+    page(n("开发者选项", "For developers", "Voor ontwikkelaars"), "ms-settings:developers", glyph::CODE, &["developer mode", "开发人员", "开发者模式", "ontwikkelaarsmodus", "高级", "advanced", "geavanceerd"]),
     page(n("设置", "Settings", "Instellingen"), "ms-settings:", glyph::SETTINGS, &["windows settings", "Windows 设置", "系统设置"]),
     // Classic tools.
     page(n("控制面板", "Control Panel", "Configuratiescherm"), "control.exe", glyph::TOOLS, &["control"]),
