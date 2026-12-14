@@ -55,6 +55,22 @@ pub fn greeting_order(system: &str) -> Vec<&'static str> {
     order
 }
 
+/// Whether PowerToys Run is turned on, from PowerToys' general settings file
+/// (`%LOCALAPPDATA%\Microsoft\PowerToys\settings.json`). It takes Alt+Space by default.
+pub fn powertoys_run_enabled(settings_json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(settings_json)
+        .ok()
+        .and_then(|v| v["enabled"]["PowerToys Run"].as_bool())
+        .unwrap_or(false)
+}
+
+/// Whether PowerToys is running with PowerToys Run turned on.
+pub fn powertoys_run_active() -> bool {
+    let running = crate::troubleshoot::process_running("PowerToys.exe");
+    let file = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join(r"Microsoft\PowerToys\settings.json"));
+    running && file.and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|json| powertoys_run_enabled(&json))
+}
+
 /// "Hello" in each interface language.
 pub fn hello(lang: &str) -> &'static str {
     match lang {
@@ -125,6 +141,17 @@ mod tests {
         assert!(cfg.dictionary);
         assert_eq!(cfg.engines, Config::default().engines);
         assert_eq!(cfg.hotkey, "Ctrl+Space");
+    }
+
+    #[test]
+    fn notices_when_powertoys_run_is_on() {
+        let on = r#"{"startup":true,"enabled":{"AdvancedPaste":true,"PowerToys Run":true,"ColorPicker":false},"theme":"system"}"#;
+        let off = r#"{"enabled":{"PowerToys Run":false,"ColorPicker":true}}"#;
+        assert!(powertoys_run_enabled(on));
+        assert!(!powertoys_run_enabled(off));
+        assert!(!powertoys_run_enabled(r#"{"enabled":{"ColorPicker":true}}"#), "not listed");
+        assert!(!powertoys_run_enabled(""), "no file");
+        assert!(!powertoys_run_enabled("{not json"), "broken file");
     }
 
     #[test]
