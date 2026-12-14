@@ -71,6 +71,7 @@ struct MenuItems {
     autostart: CheckMenuItem,
     settings: MenuItem,
     everything: MenuItem,
+    welcome: MenuItem,
     edit: MenuItem,
     reload: MenuItem,
     quit: MenuItem,
@@ -84,6 +85,7 @@ impl MenuItems {
         self.autostart.set_checked(win::autostart_enabled());
         self.settings.set_text(t("tray.settings"));
         self.everything.set_text(t("tray.everything"));
+        self.welcome.set_text(t("welcome.tray"));
         self.edit.set_text(t("tray.edit_config"));
         self.reload.set_text(t("tray.reload"));
         self.quit.set_text(t("tray.quit"));
@@ -112,6 +114,7 @@ pub fn create() -> Option<TrayIcon> {
     let autostart = CheckMenuItem::new(t("tray.autostart"), true, win::autostart_enabled(), None);
     let settings = MenuItem::new(t("tray.settings"), true, None);
     let everything = MenuItem::new(t("tray.everything"), true, None);
+    let welcome = MenuItem::new(t("welcome.tray"), true, None);
     let edit = MenuItem::new(t("tray.edit_config"), true, None);
     let reload_item = MenuItem::new(t("tray.reload"), true, None);
     let quit = MenuItem::new(t("tray.quit"), true, None);
@@ -122,12 +125,14 @@ pub fn create() -> Option<TrayIcon> {
         &autostart,
         &PredefinedMenuItem::separator(),
         &everything,
+        &welcome,
         &edit,
         &reload_item,
         &PredefinedMenuItem::separator(),
         &quit,
     ]);
 
+    let welcome_id = welcome.id().clone();
     let (open_id, auto_id, settings_id, everything_id, edit_id, reload_id, quit_id) = (
         open.id().clone(),
         autostart.id().clone(),
@@ -137,7 +142,7 @@ pub fn create() -> Option<TrayIcon> {
         reload_item.id().clone(),
         quit.id().clone(),
     );
-    MENU_ITEMS.with(|m| *m.borrow_mut() = Some(MenuItems { open, autostart, settings, everything, edit, reload: reload_item, quit }));
+    MENU_ITEMS.with(|m| *m.borrow_mut() = Some(MenuItems { open, autostart, settings, everything, welcome, edit, reload: reload_item, quit }));
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
         if e.id == open_id {
             win::show();
@@ -147,6 +152,8 @@ pub fn create() -> Option<TrayIcon> {
             win::open_settings();
         } else if e.id == everything_id {
             win::open_troubleshooter();
+        } else if e.id == welcome_id {
+            crate::welcome_ui::open(false);
         } else if e.id == edit_id {
             let path = config::ensure_file();
             if !win::open(&path.to_string_lossy()) {

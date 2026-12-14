@@ -18,7 +18,7 @@ pub struct Engine {
 }
 
 impl Engine {
-    fn new(keyword: &str, name: &str, url: &str) -> Self {
+    pub fn new(keyword: &str, name: &str, url: &str) -> Self {
         Self { keyword: keyword.into(), name: name.into(), url: url.into() }
     }
 

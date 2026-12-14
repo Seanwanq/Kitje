@@ -44,22 +44,25 @@ enum Row {
     Item(usize),
 }
 
-struct Palette {
-    tint: Color32,
-    text: Color32,
-    dim: Color32,
-    header: Color32,
-    line: Color32,
-    accent: Color32,
-    hover: Color32,
-    footer: Color32,
-    key_bg: Color32,
-    key_line: Color32,
-    danger: Color32,
+/// The launcher's colours; the welcome wizard uses them too.
+pub(crate) struct Palette {
+    pub(crate) tint: Color32,
+    pub(crate) text: Color32,
+    pub(crate) dim: Color32,
+    pub(crate) header: Color32,
+    pub(crate) line: Color32,
+    pub(crate) accent: Color32,
+    pub(crate) hover: Color32,
+    pub(crate) footer: Color32,
+    pub(crate) key_bg: Color32,
+    pub(crate) key_line: Color32,
+    pub(crate) danger: Color32,
+    pub(crate) ok: Color32,
+    pub(crate) warn: Color32,
 }
 
 impl Palette {
-    fn new(dark: bool, blur: bool) -> Self {
+    pub(crate) fn new(dark: bool, blur: bool) -> Self {
         let accent = style::accent();
         let a = if blur { 178 } else { 250 };
         if dark {
@@ -75,6 +78,8 @@ impl Palette {
                 key_bg: Color32::from_rgba_unmultiplied(255, 255, 255, 18),
                 key_line: Color32::from_rgba_unmultiplied(255, 255, 255, 30),
                 danger: Color32::from_rgb(255, 105, 97),
+                ok: Color32::from_rgb(48, 209, 88),
+                warn: Color32::from_rgb(255, 179, 64),
             }
         } else {
             Self {
@@ -89,6 +94,8 @@ impl Palette {
                 key_bg: Color32::from_rgba_unmultiplied(0, 0, 0, 10),
                 key_line: Color32::from_rgba_unmultiplied(0, 0, 0, 26),
                 danger: Color32::from_rgb(215, 40, 40),
+                ok: Color32::from_rgb(30, 158, 70),
+                warn: Color32::from_rgb(199, 119, 0),
             }
         }
     }

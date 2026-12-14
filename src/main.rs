@@ -27,6 +27,8 @@ mod style;
 mod tray;
 mod troubleshoot;
 mod troubleshoot_ui;
+mod welcome;
+mod welcome_ui;
 mod win;
 mod winlist;
 
@@ -108,6 +110,10 @@ fn main() {
         }
         return;
     }
+    if args.iter().any(|a| a == "--welcome") {
+        welcome_ui::run_window(args.iter().any(|a| a == "--first-run"));
+        return;
+    }
     if args.iter().any(|a| a == "--everything") {
         troubleshoot_ui::run_window();
         return;
@@ -128,13 +134,22 @@ fn main() {
         return;
     }
 
-    autostart::fix_path();
-    // Starts Everything if needed, and notifies if something is wrong with it.
+    // First run: write the settings for the system language before anything reads them, so
+    // they are complete even if the welcome wizard is closed half-way.
+    let first_run = welcome::is_first_run(&config::dir());
+    if first_run {
+        let lang = i18n::resolve("auto", &i18n::system_language());
+        let _ = config::save(&welcome::defaults_for(lang.code()));
+    }
+    autostart::fix_path();    // Starts Everything if needed, and notifies if something is wrong with it.
     faults::check_in_background();
     let cfg = config::get();
     tray::register_hotkey();
     let _tray = tray::create();
     ipc::listen(tray::reload);
+    if first_run {
+        welcome_ui::open(true);
+    }
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

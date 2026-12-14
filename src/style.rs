@@ -1,4 +1,4 @@
-//! Fonts and colours shared by the launcher and the settings window.
+//! Fonts and colours shared by the launcher and kitje's other windows.
 
 use eframe::egui::{self, Color32, FontFamily, FontId};
 
@@ -25,18 +25,37 @@ pub fn accent() -> Color32 {
         .unwrap_or(Color32::from_rgb(10, 132, 255))
 }
 
+pub const BOLD_FAMILY: &str = "bold";
+pub const CODE_FAMILY: &str = "code";
+
+/// Semibold text (Segoe UI Semibold, Microsoft YaHei Bold), for titles.
+pub fn bold_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(BOLD_FAMILY.into()))
+}
+
+/// Monospaced text (Cascadia Mono, else Consolas), for things to type.
+pub fn code_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(CODE_FAMILY.into()))
+}
+
 /// Segoe UI (Variable when present) for Latin text, Microsoft YaHei UI for Chinese, and
-/// Segoe Fluent Icons for glyphs. Memory-mapped, so only the glyphs drawn are paged in.
+/// Segoe Fluent Icons for glyphs; also the semibold and monospaced families above. Memory-
+/// mapped, so only the glyphs drawn are paged in. A family whose fonts are missing falls back
+/// to the normal text fonts, so drawing never panics.
 pub fn install_fonts(ctx: &egui::Context) {
     let fonts_dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into()) + r"\Fonts\";
     let mut defs = egui::FontDefinitions::default();
-    let mut text_fonts = Vec::new();
-    let candidates: &[(&str, &[(&str, u32)])] = &[
-        ("segoe", &[("segoeui.ttf", 0)]),
-        ("yahei", &[("msyh.ttc", 1), ("msyh.ttf", 0)]),
-        (ICON_FAMILY, &[("SegoeIcons.ttf", 0), ("segmdl2.ttf", 0)]),
+    // (name, family it belongs to, files to try in order)
+    let candidates: &[(&str, &str, &[(&str, u32)])] = &[
+        ("segoe", "text", &[("segoeui.ttf", 0)]),
+        ("yahei", "text", &[("msyh.ttc", 1), ("msyh.ttf", 0)]),
+        (ICON_FAMILY, ICON_FAMILY, &[("SegoeIcons.ttf", 0), ("segmdl2.ttf", 0)]),
+        ("segoe-semibold", BOLD_FAMILY, &[("seguisb.ttf", 0)]),
+        ("yahei-bold", BOLD_FAMILY, &[("msyhbd.ttc", 1), ("msyhbd.ttf", 0)]),
+        ("mono", CODE_FAMILY, &[("CascadiaMono.ttf", 0), ("consola.ttf", 0)]),
     ];
-    for (name, files) in candidates {
+    let mut loaded: std::collections::HashMap<&str, Vec<String>> = Default::default();
+    for (name, family, files) in candidates {
         for (file, index) in files.iter() {
             let Ok(f) = std::fs::File::open(format!("{fonts_dir}{file}")) else { continue };
             let Ok(map) = (unsafe { memmap2::Mmap::map(&f) }) else { continue };
@@ -45,19 +64,11 @@ pub fn install_fonts(ctx: &egui::Context) {
             let mut data = egui::FontData::from_static(bytes);
             data.index = *index;
             defs.font_data.insert(name.to_string(), std::sync::Arc::new(data));
-            if *name == ICON_FAMILY {
-                defs.families.insert(FontFamily::Name(ICON_FAMILY.into()), vec![name.to_string()]);
-            } else {
-                text_fonts.push(name.to_string());
-            }
+            loaded.entry(family).or_default().push(name.to_string());
             break;
         }
     }
-    if !defs.families.contains_key(&FontFamily::Name(ICON_FAMILY.into())) {
-        // No icon font (very old Windows): fall back to the text fonts so drawing never panics.
-        let fallback = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-        defs.families.insert(FontFamily::Name(ICON_FAMILY.into()), fallback);
-    }
+    let text_fonts = loaded.remove("text").unwrap_or_default();
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         let list = defs.families.entry(family.clone()).or_default();
         let insert_at = if family == FontFamily::Proportional { 0 } else { list.len() };
@@ -68,9 +79,24 @@ pub fn install_fonts(ctx: &egui::Context) {
             list.insert((insert_at + k).min(list.len()), name.clone());
         }
     }
+    let proportional = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    // Icons have no fallback but the text fonts; the others fall back to them after their own.
+    let icons = loaded.remove(ICON_FAMILY).unwrap_or_default();
+    defs.families.insert(
+        FontFamily::Name(ICON_FAMILY.into()),
+        if icons.is_empty() { proportional.clone() } else { icons },
+    );
+    for family in [BOLD_FAMILY, CODE_FAMILY] {
+        let mut list = loaded.remove(family).unwrap_or_default();
+        if family == CODE_FAMILY {
+            // Chinese in code examples still needs YaHei.
+            list.extend(text_fonts.iter().filter(|n| *n != "segoe").cloned());
+        }
+        list.extend(proportional.iter().cloned());
+        defs.families.insert(FontFamily::Name(family.into()), list);
+    }
     ctx.set_fonts(defs);
 }
-
 /// Linear blend of two colours.
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);

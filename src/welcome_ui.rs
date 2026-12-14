@@ -1,0 +1,679 @@
+//! The welcome wizard (GLOSSARY: **welcome wizard**): `kitje --welcome`, a window of its own,
+//! 560×460, without a title bar. Six pages: greeting and language, shortcut, Everything,
+//! preferences, try it, done.
+//!
+//! On a **first run** the launcher writes the settings for the system language before it opens
+//! this window (`--welcome --first-run`), and every choice here is saved at once. So closing the
+//! wizard half-way (Alt+F4, quitting, ending the process) leaves complete settings behind, and
+//! it does not open again. Opened again from the tray it shows the current settings and changes
+//! nothing by itself.
+
+use std::time::Instant;
+
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Key, Modifiers, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder,
+    ViewportCommand, pos2, vec2,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+use crate::app::Palette;
+use crate::config::{self, Config};
+use crate::i18n::{self, Lang, t};
+use crate::item::glyph;
+use crate::style::{self, bold_font, ease_out, icon_font};
+use crate::{ipc, welcome, win};
+
+pub fn title() -> String {
+    t("welcome.title")
+}
+
+const WIDTH: f32 = 560.0;
+const HEIGHT: f32 = 460.0;
+const FOOT_H: f32 = 68.0;
+const ARROW_RIGHT: char = '\u{E72A}';
+const ARROW_LEFT: char = '\u{E72B}';
+
+// Turning a page: the old one slides 36 px away and fades out, the new one slides in from the
+// other side, in the direction of travel (seconds).
+const SLIDE_DX: f32 = 36.0;
+const SLIDE_OUT: f32 = 0.18;
+const SLIDE_IN: f32 = 0.26;
+const SLIDE_DELAY: f32 = 0.04;
+/// The greeting shrinks and moves up while the language list appears.
+const REVEAL: f32 = 0.45;
+/// The window fades out after "Start using kitje".
+const CLOSE: f32 = 0.25;
+
+/// The greeting on page 1: the old word slides up and out, the new one comes in from below.
+struct Greeting {
+    shown: &'static str,
+    prev: &'static str,
+    since: Instant,
+}
+
+impl Greeting {
+    fn new() -> Self {
+        Self { shown: "", prev: "", since: Instant::now() }
+    }
+
+    fn set(&mut self, lang: &str) {
+        let word = welcome::hello(lang);
+        if word != self.shown {
+            self.prev = self.shown;
+            self.shown = word;
+            self.since = Instant::now();
+        }
+    }
+
+    /// How long a change takes to settle.
+    fn duration(&self) -> f32 {
+        if self.prev.is_empty() { 0.30 } else { 0.46 }
+    }
+
+    /// Draws the greeting centred on `center`. True while it is still moving.
+    fn draw(&self, painter: &egui::Painter, center: Pos2, size: f32, color: Color32) -> bool {
+        let e = self.since.elapsed().as_secs_f32();
+        let out = if self.prev.is_empty() { 0.0 } else { 0.16 };
+        if e < out {
+            let k = ease_out(e / out);
+            painter.text(center - vec2(0.0, 12.0 * k), Align2::CENTER_CENTER, self.prev, bold_font(size), color.gamma_multiply(1.0 - k));
+            return true;
+        }
+        let k = ease_out((e - out) / 0.30);
+        painter.text(center + vec2(0.0, 12.0 * (1.0 - k)), Align2::CENTER_CENTER, self.shown, bold_font(size), color.gamma_multiply(k));
+        k < 1.0
+    }
+}
+
+/// What the user did this frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Act {
+    Language(Lang),
+    Primary,
+    Back,
+}
+
+struct Wizard {
+    cfg: Config,
+    first_run: bool,
+    lang: Lang,
+    system_lang: Lang,
+    palette: Palette,
+    page: usize,
+    page_at: Instant,
+    /// The page being left, the direction (+1 forward, −1 back) and when it started.
+    slide: Option<(usize, f32, Instant)>,
+    greeting: Greeting,
+    /// Greetings shown before the language list appears, and which one is showing.
+    carousel: Vec<&'static str>,
+    step: usize,
+    step_at: Instant,
+    revealed: Option<Instant>,
+    hover_lang: Option<Lang>,
+    closing: Option<Instant>,
+}
+
+impl Wizard {
+    fn new(cc: &eframe::CreationContext<'_>, first_run: bool) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        style::install_fonts(&ctx);
+        if let Ok(handle) = cc.window_handle()
+            && let RawWindowHandle::Win32(h) = handle.as_raw()
+        {
+            win::init(h.hwnd.get(), ctx.clone());
+        }
+        let cfg = config::reload();
+        let dark = style::is_dark(&cfg);
+        let blur = win::style_window(dark);
+        ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+        let system_lang = i18n::resolve("auto", &i18n::system_language());
+        let carousel = welcome::greeting_order(system_lang.code());
+        let mut greeting = Greeting::new();
+        greeting.set(carousel[0]);
+        Self {
+            first_run,
+            lang: i18n::current(),
+            system_lang,
+            palette: Palette::new(dark, blur),
+            cfg,
+            page: 0,
+            page_at: Instant::now(),
+            slide: None,
+            greeting,
+            carousel,
+            step: 0,
+            step_at: Instant::now(),
+            revealed: None,
+            hover_lang: None,
+            closing: None,
+        }
+    }
+
+    /// Save the settings now, and have the running launcher pick them up.
+    fn save(&self) {
+        let _ = config::save(&self.cfg);
+        ipc::send(ipc::Msg::Reload);
+    }
+
+    fn choose_language(&mut self, ctx: &egui::Context, lang: Lang) {
+        if lang == self.lang {
+            return;
+        }
+        self.lang = lang;
+        self.cfg.language = if lang == self.system_lang { "auto".into() } else { lang.code().into() };
+        if self.first_run {
+            welcome::apply_language_defaults(&mut self.cfg, lang.code());
+        }
+        self.save();
+        i18n::set(lang);
+        ctx.send_viewport_cmd(ViewportCommand::Title(title()));
+    }
+
+    fn reveal(&mut self) {
+        if self.revealed.is_none() {
+            self.revealed = Some(Instant::now());
+        }
+    }
+
+    fn go(&mut self, by: isize) {
+        let next = self.page as isize + by;
+        if !(0..welcome::PAGES as isize).contains(&next) {
+            return;
+        }
+        self.slide = Some((self.page, by.signum() as f32, Instant::now()));
+        self.page = next as usize;
+        self.page_at = Instant::now();
+    }
+
+    fn primary(&mut self) {
+        match self.page {
+            0 if self.revealed.is_none() => self.reveal(),
+            p if p == welcome::PAGES - 1 => self.closing = Some(Instant::now()),
+            _ => self.go(1),
+        }
+    }
+
+    /// Before the language list appears: greet in each language in turn.
+    fn run_carousel(&mut self) -> bool {
+        if self.revealed.is_some() {
+            return false;
+        }
+        let last = self.step + 1 == self.carousel.len();
+        let hold = if last { 0.30 } else { 1.10 };
+        if self.step_at.elapsed().as_secs_f32() >= self.greeting.duration() + hold {
+            if last {
+                self.reveal();
+            } else {
+                self.step += 1;
+                self.step_at = Instant::now();
+                self.greeting.set(self.carousel[self.step]);
+            }
+        }
+        true
+    }
+
+    fn primary_label(&self) -> (String, bool, bool) {
+        // (text, enabled, arrow)
+        match self.page {
+            0 => (t("welcome.continue"), self.revealed.is_some(), true),
+            p if p == welcome::PAGES - 1 => (t("welcome.start"), true, false),
+            _ => (t("welcome.next"), true, true),
+        }
+    }
+
+    /// One page, inside `rect`. `live` is false for the page sliding away: it is drawn, not used.
+    fn draw_page(&mut self, ui: &mut Ui, page: usize, rect: Rect, live: bool, acts: &mut Vec<Act>) -> bool {
+        match page {
+            0 => self.page_language(ui, rect, live, acts),
+            p if p == welcome::PAGES - 1 => self.page_done(ui, rect),
+            p => self.page_placeholder(ui, rect, p),
+        }
+    }
+
+    fn page_language(&mut self, ui: &mut Ui, rect: Rect, live: bool, acts: &mut Vec<Act>) -> bool {
+        let p = &self.palette;
+        let painter = ui.painter().clone();
+        let since_reveal = self.revealed.map(|at| at.elapsed().as_secs_f32());
+        let rk = since_reveal.map(|e| ease_out(e / REVEAL)).unwrap_or(0.0);
+        let pick = since_reveal.map(|e| ease_out((e - 0.1) / 0.35)).unwrap_or(0.0);
+        let mut animating = since_reveal.is_some_and(|e| e < 0.45);
+
+        // Greeting (72) + title (18) + 14 + three rows + 12 + hint (16), centred.
+        const ROW_H: f32 = 46.0;
+        const GAP: f32 = 3.0;
+        let block = 72.0 + 18.0 + 14.0 + 3.0 * ROW_H + 2.0 * GAP + 12.0 + 16.0;
+        let top = rect.top() + 24.0 + ((rect.height() - 24.0) - block) / 2.0;
+        let cx = rect.center().x;
+        animating |= self.greeting.draw(&painter, pos2(cx, top + 36.0 - 14.0 * rk), 52.0 * (1.0 - 0.28 * rk), p.text);
+
+        let mut pp = painter.clone();
+        pp.multiply_opacity(pick);
+        let y = top + 72.0 + 10.0 * (1.0 - pick);
+        pp.text(pos2(cx, y + 9.0), Align2::CENTER_CENTER, t("welcome.language.title"), FontId::proportional(13.0), p.dim);
+        let list_top = y + 18.0 + 14.0;
+        let mut hovered = None;
+        for (i, lang) in Lang::ALL.into_iter().enumerate() {
+            let row = Rect::from_min_size(pos2(cx - 190.0, list_top + i as f32 * (ROW_H + GAP)), vec2(380.0, ROW_H));
+            let selected = lang == self.lang;
+            let mut hover = false;
+            if live && pick > 0.5 {
+                let resp = ui.interact(row, egui::Id::new("kitje-welcome").with(("lang", i)), Sense::click());
+                hover = resp.hovered();
+                if hover {
+                    hovered = Some(lang);
+                }
+                if resp.clicked() {
+                    acts.push(Act::Language(lang));
+                }
+            }
+            let fill = if selected { p.accent } else if hover { p.hover } else { Color32::TRANSPARENT };
+            pp.rect_filled(row, CornerRadius::same(10), fill);
+            let fg = if selected { Color32::WHITE } else { p.text };
+            if selected {
+                pp.text(pos2(row.left() + 22.0, row.center().y), Align2::CENTER_CENTER, glyph::CHECK, icon_font(13.0), fg);
+            }
+            let x = row.left() + 42.0;
+            let native = native_name(lang);
+            if selected {
+                pp.text(pos2(x, row.center().y), Align2::LEFT_CENTER, native, bold_font(15.0), fg);
+            } else {
+                pp.text(pos2(x, row.top() + 15.0), Align2::LEFT_CENTER, native, bold_font(15.0), fg);
+                let local = t(&format!("welcome.language.{}", lang.code()));
+                pp.text(pos2(x, row.top() + 32.0), Align2::LEFT_CENTER, local, FontId::proportional(12.0), p.dim);
+            }
+            if lang == self.system_lang {
+                let (bg, line, text) = if selected {
+                    (Color32::from_white_alpha(51), Color32::from_white_alpha(77), Color32::WHITE)
+                } else {
+                    (p.key_bg, p.key_line, p.dim)
+                };
+                chip(&pp, pos2(row.right() - 14.0, row.center().y), &t("welcome.language.system"), bg, line, text);
+            }
+        }
+        let hint_y = list_top + 3.0 * ROW_H + 2.0 * GAP + 12.0 + 8.0;
+        pp.text(pos2(cx, hint_y), Align2::CENTER_CENTER, t("welcome.language.hint"), FontId::proportional(12.0), p.dim);
+        if live {
+            self.hover_lang = hovered;
+        }
+        animating
+    }
+
+    fn page_done(&mut self, ui: &mut Ui, rect: Rect) -> bool {
+        let p = &self.palette;
+        let painter = ui.painter();
+        let cx = rect.center().x;
+        let block = 76.0 + 18.0 + 30.0 + 8.0 + 18.0 + 18.0 + 34.0 + 26.0 + 16.0;
+        let top = rect.top() + 24.0 + ((rect.height() - 24.0) - block) / 2.0;
+        // A green circle, and a check mark drawn into it.
+        let center = pos2(cx, top + 38.0);
+        painter.circle(center, 35.0, p.ok.gamma_multiply(0.12), Stroke::new(4.0, p.ok));
+        let e = self.page_at.elapsed().as_secs_f32();
+        let drawn = ease_out((e - 0.2) / 0.5);
+        let o = center - vec2(38.0, 38.0);
+        check_mark(painter, [o + vec2(24.0, 39.0), o + vec2(33.0, 48.0), o + vec2(52.0, 28.0)], drawn, Stroke::new(5.0, p.ok));
+        let mut y = top + 76.0 + 18.0;
+        painter.text(pos2(cx, y + 15.0), Align2::CENTER_CENTER, t("welcome.done.title"), bold_font(22.0), p.text);
+        y += 30.0 + 8.0;
+        painter.text(pos2(cx, y + 9.0), Align2::CENTER_CENTER, t("welcome.done.intro"), FontId::proportional(13.5), p.dim);
+        y += 18.0 + 18.0;
+        keycaps(painter, pos2(cx, y + 17.0), &self.cfg.hotkey, &Cap::SMALL, p, CapState::Idle);
+        y += 34.0 + 26.0;
+        painter.text(pos2(cx, y + 8.0), Align2::CENTER_CENTER, t("welcome.done.tray"), FontId::proportional(12.0), p.dim);
+        e < 0.75
+    }
+
+    /// Pages filled in by later tickets: just the title for now.
+    fn page_placeholder(&mut self, ui: &mut Ui, rect: Rect, page: usize) -> bool {
+        let key = ["", "welcome.hotkey.title", "welcome.everything.title", "welcome.prefs.title", "welcome.try.title"][page.min(4)];
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, t(key), bold_font(22.0), self.palette.text);
+        false
+    }
+
+    fn footer(&mut self, ui: &mut Ui, rect: Rect, acts: &mut Vec<Act>) -> bool {
+        let p = &self.palette;
+        let ctx = ui.ctx().clone();
+        let mut animating = false;
+        // Back (not on the first page).
+        if self.page > 0 {
+            let r = Rect::from_min_size(pos2(rect.left() + 20.0, rect.center().y - 17.0), vec2(0.0, 34.0));
+            if button(ui, r, &t("welcome.back"), Some(ARROW_LEFT), None, Style::Ghost, true, p).clicked() {
+                acts.push(Act::Back);
+            }
+        }
+        // Dots: the current page is a long accent capsule, pages done are a paler accent.
+        let mut widths = [0.0; welcome::PAGES];
+        for (i, w) in widths.iter_mut().enumerate() {
+            let target = if i == self.page { 20.0 } else { 6.0 };
+            *w = ctx.animate_value_with_time(egui::Id::new("kitje-welcome").with(("dot", i)), target, 0.25);
+            animating |= (*w - target).abs() > 0.1;
+        }
+        let total: f32 = widths.iter().sum::<f32>() + 6.0 * (welcome::PAGES - 1) as f32;
+        let mut x = rect.center().x - total / 2.0;
+        for (i, w) in widths.iter().enumerate() {
+            let color = if i == self.page {
+                p.accent
+            } else if i < self.page {
+                p.accent.gamma_multiply(0.45)
+            } else {
+                p.key_line
+            };
+            let dot = Rect::from_min_size(pos2(x, rect.center().y - 3.0), vec2(*w, 6.0));
+            ui.painter().rect_filled(dot, CornerRadius::same(3), color);
+            x += w + 6.0;
+        }
+        // The primary button, right-aligned.
+        let (label, enabled, arrow) = self.primary_label();
+        let right = pos2(rect.right() - 20.0, rect.center().y);
+        if button(ui, Rect::from_min_size(right - vec2(0.0, 17.0), vec2(0.0, 34.0)), &label, None, arrow.then_some(ARROW_RIGHT), Style::Primary, enabled, p)
+            .clicked()
+        {
+            acts.push(Act::Primary);
+        }
+        animating
+    }
+}
+
+impl eframe::App for Wizard {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let full = ui.max_rect();
+        ui.painter().rect_filled(full, CornerRadius::ZERO, self.palette.tint);
+        // No title bar: drag the window by its background.
+        let drag = ui.interact(full, egui::Id::new("kitje-welcome").with("drag"), Sense::drag());
+        if drag.drag_started() {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        let mut animating = false;
+        if let Some(at) = self.closing {
+            let k = at.elapsed().as_secs_f32() / CLOSE;
+            if k >= 1.0 {
+                ipc::send(ipc::Msg::Show);
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+                return;
+            }
+            ui.multiply_opacity(1.0 - ease_out(k));
+            animating = true;
+        }
+
+        let mut acts = Vec::new();
+        if self.closing.is_none() {
+            ctx.input_mut(|i| {
+                if i.consume_key(Modifiers::NONE, Key::Enter) {
+                    acts.push(Act::Primary);
+                }
+                if self.page == 0 && self.revealed.is_some() {
+                    let at = Lang::ALL.iter().position(|&l| l == self.lang).unwrap_or(0);
+                    if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                        acts.push(Act::Language(Lang::ALL[(at + 1).min(2)]));
+                    }
+                    if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                        acts.push(Act::Language(Lang::ALL[at.saturating_sub(1)]));
+                    }
+                }
+            });
+        }
+
+        animating |= self.run_carousel();
+        let content = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() - FOOT_H));
+        let draw = |me: &mut Self, ui: &mut Ui, page: usize, dx: f32, alpha: f32, live: bool, acts: &mut Vec<Act>| {
+            ui.scope_builder(UiBuilder::new().max_rect(content.translate(vec2(dx, 0.0))), |ui| {
+                ui.set_clip_rect(content);
+                ui.multiply_opacity(alpha);
+                let rect = ui.max_rect();
+                me.draw_page(ui, page, rect, live, acts)
+            })
+            .inner
+        };
+        match self.slide {
+            Some((from, dir, at)) => {
+                let e = at.elapsed().as_secs_f32();
+                if e < SLIDE_OUT {
+                    let k = ease_out(e / SLIDE_OUT);
+                    let mut ignored = Vec::new();
+                    draw(self, ui, from, -SLIDE_DX * dir * k, 1.0 - k, false, &mut ignored);
+                }
+                let k = ease_out((e - SLIDE_DELAY) / SLIDE_IN);
+                draw(self, ui, self.page, SLIDE_DX * dir * (1.0 - k), k, true, &mut acts);
+                if e >= SLIDE_DELAY + SLIDE_IN {
+                    self.slide = None;
+                }
+                animating = true;
+            }
+            None => animating |= draw(self, ui, self.page, 0.0, 1.0, true, &mut acts),
+        }
+        // Hovering a language previews its greeting.
+        if self.page == 0 && self.revealed.is_some() {
+            self.greeting.set(self.hover_lang.unwrap_or(self.lang).code());
+        }
+        let foot = Rect::from_min_max(pos2(full.left(), full.bottom() - FOOT_H), full.max);
+        if self.closing.is_none() {
+            animating |= self.footer(ui, foot, &mut acts);
+        }
+
+        for act in acts {
+            match act {
+                Act::Language(lang) => self.choose_language(&ctx, lang),
+                Act::Primary => {
+                    if self.primary_label().1 || self.page == 0 {
+                        self.primary();
+                    }
+                }
+                Act::Back => self.go(-1),
+            }
+        }
+        if animating || self.slide.is_some() {
+            ctx.request_repaint();
+        }
+    }
+}
+
+/// The language's name in itself.
+fn native_name(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Zh => "中文（简体）",
+        Lang::En => "English",
+        Lang::Nl => "Nederlands",
+    }
+}
+
+/// A small rounded label, right edge at `right_center`.
+fn chip(painter: &egui::Painter, right_center: Pos2, text: &str, bg: Color32, line: Color32, fg: Color32) {
+    let g = painter.layout_no_wrap(text.to_string(), FontId::proportional(11.0), fg);
+    let r = Rect::from_min_size(right_center - vec2(g.size().x + 12.0, 10.0), vec2(g.size().x + 12.0, 20.0));
+    painter.rect(r, CornerRadius::same(5), bg, Stroke::new(1.0, line), egui::StrokeKind::Inside);
+    painter.galley(r.center() - g.size() / 2.0, g, fg);
+}
+
+/// Draws the first `drawn` (0–1) of a polyline with round ends, like a pen stroke.
+fn check_mark(painter: &egui::Painter, points: [Pos2; 3], drawn: f32, stroke: Stroke) {
+    if drawn <= 0.0 {
+        return;
+    }
+    let lengths = [points[0].distance(points[1]), points[1].distance(points[2])];
+    let mut left = drawn.min(1.0) * (lengths[0] + lengths[1]);
+    let mut line = vec![points[0]];
+    for (i, len) in lengths.iter().enumerate() {
+        let step = left.min(*len);
+        line.push(points[i] + (points[i + 1] - points[i]) * (step / len));
+        left -= step;
+        if left <= 0.0 {
+            break;
+        }
+    }
+    let r = stroke.width / 2.0;
+    for pt in &line {
+        painter.circle_filled(*pt, r, stroke.color);
+    }
+    painter.add(Shape::line(line, stroke));
+}
+
+/// Key caps, as in the prototype: a raised key with a thicker bottom edge.
+pub(crate) struct Cap {
+    height: f32,
+    font: f32,
+    radius: u8,
+    bottom: f32,
+    min_width: f32,
+    pad: f32,
+}
+
+impl Cap {
+    pub(crate) const LARGE: Cap = Cap { height: 56.0, font: 22.0, radius: 12, bottom: 4.0, min_width: 60.0, pad: 18.0 };
+    pub(crate) const SMALL: Cap = Cap { height: 34.0, font: 14.0, radius: 8, bottom: 3.0, min_width: 40.0, pad: 10.0 };
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum CapState {
+    Idle,
+    /// Held down: sunk 3 px, accent border.
+    Down,
+    /// Pressed successfully: green border and a soft green glow.
+    Ok,
+}
+
+/// The keys of `hotkey` ("Alt+Space") as caps with "+" between, centred on `center`.
+/// Returns the caps' outline.
+pub(crate) fn keycaps(painter: &egui::Painter, center: Pos2, hotkey: &str, cap: &Cap, p: &Palette, state: CapState) -> Rect {
+    let keys: Vec<&str> = hotkey.split('+').map(str::trim).filter(|k| !k.is_empty()).collect();
+    let galleys: Vec<_> = keys.iter().map(|k| painter.layout_no_wrap(k.to_string(), bold_font(cap.font), p.text)).collect();
+    let plus = painter.layout_no_wrap("+".into(), FontId::proportional(cap.font * 0.72), p.dim);
+    let widths: Vec<f32> = galleys.iter().map(|g| (g.size().x + 2.0 * cap.pad).max(cap.min_width)).collect();
+    let gap = 10.0;
+    let total = widths.iter().sum::<f32>() + (keys.len().saturating_sub(1)) as f32 * (plus.size().x + 2.0 * gap);
+    let mut x = center.x - total / 2.0;
+    let top = center.y - cap.height / 2.0;
+    let sink = if state == CapState::Down { 3.0 } else { 0.0 };
+    let (line, glow) = match state {
+        CapState::Idle => (p.key_line, None),
+        CapState::Down => (p.accent, None),
+        CapState::Ok => (p.ok, Some(p.ok.gamma_multiply(0.2))),
+    };
+    let fill = if state == CapState::Down { p.accent.gamma_multiply(0.28) } else { p.key_bg };
+    let outline = Rect::from_min_size(pos2(x, top), vec2(total, cap.height));
+    for (i, g) in galleys.into_iter().enumerate() {
+        let r = Rect::from_min_size(pos2(x, top + sink), vec2(widths[i], cap.height - sink));
+        let radius = CornerRadius::same(cap.radius);
+        if let Some(glow) = glow {
+            painter.rect_stroke(r.expand(2.0), CornerRadius::same(cap.radius + 2), Stroke::new(4.0, glow), egui::StrokeKind::Outside);
+        }
+        painter.rect(r, radius, fill, Stroke::new(1.0, line), egui::StrokeKind::Inside);
+        // The thicker bottom edge (1 px when pressed down).
+        let bottom = if state == CapState::Down { 1.0 } else { cap.bottom };
+        let edge = Rect::from_min_max(pos2(r.left(), r.bottom() - bottom), r.max);
+        let mut edge_radius = radius;
+        edge_radius.nw = 0;
+        edge_radius.ne = 0;
+        painter.rect_filled(edge, edge_radius, line);
+        painter.galley(r.center() - g.size() / 2.0 - vec2(0.0, bottom / 2.0), g, p.text);
+        x += widths[i];
+        if i + 1 < keys.len() {
+            x += gap;
+            painter.galley(pos2(x, center.y - plus.size().y / 2.0), plus.clone(), p.dim);
+            x += plus.size().x + gap;
+        }
+    }
+    outline
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Style {
+    /// Accent fill, white semibold text.
+    Primary,
+    /// A normal button.
+    Plain,
+    /// Only text, until hovered.
+    Ghost,
+}
+
+/// A button 34 px high. `at` gives the height and either the left edge (`at.width()` 0 and a
+/// Ghost or Plain button) or, for a Primary button, the right edge (`at.left()`).
+pub(crate) fn button(
+    ui: &mut Ui,
+    at: Rect,
+    label: &str,
+    before: Option<char>,
+    after: Option<char>,
+    style: Style,
+    enabled: bool,
+    p: &Palette,
+) -> egui::Response {
+    let font = if style == Style::Primary { bold_font(14.0) } else { FontId::proportional(14.0) };
+    let g = ui.painter().layout_no_wrap(label.to_string(), font, Color32::WHITE);
+    let icon_w = |c: Option<char>| if c.is_some() { 22.0 } else { 0.0 };
+    let w = g.size().x + 32.0 + icon_w(before) + icon_w(after);
+    let r = if style == Style::Primary {
+        Rect::from_min_size(pos2(at.left() - w, at.top()), vec2(w, at.height()))
+    } else {
+        Rect::from_min_size(at.min, vec2(w, at.height()))
+    };
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let resp = ui.interact(r, egui::Id::new("kitje-welcome").with(("button", label)), sense);
+    let hovered = enabled && resp.hovered();
+    let pressed = enabled && resp.is_pointer_button_down_on();
+    let (fill, line, fg) = match style {
+        Style::Primary => (
+            if hovered { style::mix(p.accent, Color32::WHITE, 0.08) } else { p.accent },
+            Color32::TRANSPARENT,
+            Color32::WHITE,
+        ),
+        Style::Plain => (if hovered { p.hover } else { p.key_bg }, p.key_line, p.text),
+        Style::Ghost => (if hovered { p.hover } else { Color32::TRANSPARENT }, Color32::TRANSPARENT, if hovered { p.text } else { p.dim }),
+    };
+    let mut painter = ui.painter().clone();
+    if !enabled {
+        painter.multiply_opacity(0.5);
+    }
+    let r = r.translate(vec2(0.0, if pressed { 1.0 } else { 0.0 }));
+    painter.rect(r, CornerRadius::same(10), fill, Stroke::new(1.0, line), egui::StrokeKind::Inside);
+    let mut x = r.left() + 16.0;
+    if let Some(c) = before {
+        painter.text(pos2(x + 7.0, r.center().y), Align2::CENTER_CENTER, c, icon_font(12.0), fg);
+        x += 22.0;
+    }
+    let text_w = g.size().x;
+    painter.galley_with_override_text_color(pos2(x, r.center().y - g.size().y / 2.0), g, fg);
+    x += text_w + 8.0;
+    if let Some(c) = after {
+        painter.text(pos2(x + 7.0, r.center().y), Align2::CENTER_CENTER, c, icon_font(12.0), fg);
+    }
+    resp
+}
+
+/// Start the wizard as its own process.
+pub fn open(first_run: bool) {
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("--welcome");
+        if first_run {
+            cmd.arg("--first-run");
+        }
+        let _ = cmd.spawn();
+    }
+}
+
+/// `kitje --welcome [--first-run]`
+pub fn run_window(first_run: bool) {
+    if !win::acquire_mutex("welcome") {
+        win::focus_window_titled(&title());
+        return;
+    }
+    // The language the settings ask for, before the first frame.
+    let _ = config::get();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(title())
+            .with_app_id("kitje-welcome")
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_resizable(false)
+            .with_inner_size([WIDTH, HEIGHT]),
+        renderer: eframe::Renderer::Glow,
+        centered: true,
+        ..Default::default()
+    };
+    let _ = eframe::run_native("kitje-welcome", options, Box::new(move |cc| Ok(Box::new(Wizard::new(cc, first_run)))));
+}
