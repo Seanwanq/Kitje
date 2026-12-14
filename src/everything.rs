@@ -10,6 +10,8 @@
 use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use crate::matching::Needle;
+
 // Links the Everything SDK (compiled from source by the -sys crate).
 extern crate everything_sdk_sys;
 
@@ -250,6 +252,8 @@ struct Stage {
 struct Search {
     q: String,
     needle: String,
+    /// The same, for names that may also match by pinyin (apps and history, not Everything's files).
+    matcher: Needle,
     /// Lowercase path fragments to drop. Filtered here, not in the Everything query:
     /// path filters there make Everything build the full path of every match (20× slower).
     excludes: Vec<String>,
@@ -264,7 +268,8 @@ impl Search {
         let mut excludes: Vec<String> = excludes.iter().map(|e| e.to_lowercase()).collect();
         // Start-menu shortcuts are already listed as apps.
         excludes.extend(start_menu_roots().into_iter().map(|r| r.to_lowercase()));
-        Self { needle: q.to_lowercase(), q, excludes, hits: Vec::new(), seen: HashSet::new(), error: None }
+        let matcher = Needle::new(&q, crate::config::get().pinyin);
+        Self { needle: q.to_lowercase(), matcher, q, excludes, hits: Vec::new(), seen: HashSet::new(), error: None }
     }
 
     fn ranked(&self) -> Vec<Hit> {
@@ -279,7 +284,7 @@ impl Search {
             return;
         }
         for app in crate::apps::snapshot() {
-            let m = match_score(&app.lower, &self.needle);
+            let m = self.matcher.score(&app.lower);
             if m > 0 {
                 let path = app.launch_path();
                 // Apps come first, like in Spotlight.
@@ -288,7 +293,7 @@ impl Search {
                 self.hits.push(Hit { title: app.name, dir: String::new(), path, kind: Kind::App, score });
             }
         }
-        for (path, count) in crate::history::files_matching(&self.needle) {
+        for (path, count) in crate::history::files_matching(&self.matcher) {
             let p = std::path::Path::new(&path);
             let (Some(name), Some(dir)) = (p.file_name(), p.parent()) else { continue };
             let Ok(meta) = std::fs::metadata(p) else { continue }; // deleted since
@@ -298,7 +303,7 @@ impl Search {
                 folder: meta.is_dir(),
                 run_count: count,
             };
-            self.add_file(raw, 0);
+            self.add_file(raw, 0, true);
         }
     }
 
@@ -324,7 +329,7 @@ impl Search {
             Ok(raws) => {
                 let n = raws.len().max(1) as i64;
                 for (i, r) in raws.into_iter().enumerate() {
-                    self.add_file(r, stage.recency * (n - i as i64) / n);
+                    self.add_file(r, stage.recency * (n - i as i64) / n, false);
                 }
                 true
             }
@@ -335,7 +340,8 @@ impl Search {
         }
     }
 
-    fn add_file(&mut self, r: Raw, recency_bonus: i64) {
+    /// `pinyin`: may match by pinyin (files from the history), not only directly.
+    fn add_file(&mut self, r: Raw, recency_bonus: i64, pinyin: bool) {
         let path = join(&r.dir, &r.name);
         let key = path.to_lowercase();
         if self.excludes.iter().any(|e| key.contains(e.as_str())) || !self.seen.insert(key) {
@@ -343,7 +349,11 @@ impl Search {
         }
         let lower = r.name.to_lowercase();
         let stem = lower.rsplit_once('.').map(|(s, _)| s).filter(|s| !s.is_empty()).unwrap_or(&lower);
-        let m = match_score(&lower, &self.needle).max(match_score(stem, &self.needle));
+        let m = if pinyin {
+            self.matcher.score(&lower).max(self.matcher.score(stem))
+        } else {
+            match_score(&lower, &self.needle).max(match_score(stem, &self.needle))
+        };
         let runs = r.run_count.max(crate::history::count(&path));
         let depth = r.dir.matches('\\').count() as i64;
         let mut score = m + run_bonus(runs) + recency_bonus - depth * 4 + location_bonus(&r.dir);
@@ -420,34 +430,5 @@ fn run_bonus(run_count: u32) -> i64 {
     (run_count.min(30) as i64) * 25
 }
 
-/// How well `name` matches what was typed. Both are lowercase.
-pub fn match_score(name: &str, needle: &str) -> i64 {
-    let terms: Vec<&str> = needle.split_whitespace().collect();
-    if terms.is_empty() {
-        return 0;
-    }
-    if name == needle {
-        return 1000;
-    }
-    if name.starts_with(needle) {
-        return 800 - (name.chars().count() as i64 - needle.chars().count() as i64).min(100);
-    }
-    let words: Vec<&str> = name
-        .split(|c: char| c.is_whitespace() || "-_.()[]".contains(c))
-        .filter(|w| !w.is_empty())
-        .collect();
-    if words.iter().any(|w| w.starts_with(needle)) {
-        return 600 - (name.chars().count() as i64).min(100);
-    }
-    let initials: String = words.iter().filter_map(|w| w.chars().next()).collect();
-    if terms.len() == 1 && needle.chars().count() >= 2 && initials.starts_with(needle) {
-        return 550;
-    }
-    if name.contains(needle) {
-        return 400 - (name.chars().count() as i64).min(100);
-    }
-    if terms.iter().all(|t| name.contains(t)) {
-        return 250;
-    }
-    0
-}
+/// Direct matching only: Everything's file names never match by pinyin.
+pub use crate::matching::direct_score as match_score;

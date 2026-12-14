@@ -3,7 +3,8 @@
 //! takes well under a millisecond, so it runs on the UI thread on every keystroke.
 
 use crate::config::{Config, Engine};
-use crate::everything::{Kind, match_score};
+use crate::everything::Kind;
+use crate::matching::Needle;
 use crate::item::{Action, Icon, Item, SysCmd, Tint, glyph};
 use crate::winlist;
 
@@ -41,7 +42,7 @@ pub fn local(query: &str, cfg: &Config) -> Local {
         if let Some(rest) = strip_prefix(q, &cfg.windows_prefix) {
             out.exclusive = true;
             out.mode = Some("窗口".into());
-            let items = windows_matching(rest.trim(), usize::MAX);
+            let items = windows_matching(&Needle::new(rest, cfg.pinyin), usize::MAX);
             if items.is_empty() {
                 out.top = Some(Item::new("没有匹配的窗口", "", Icon::Glyph(glyph::WINDOW, Tint::Purple), Action::None));
             } else {
@@ -56,7 +57,7 @@ pub fn local(query: &str, cfg: &Config) -> Local {
         }
     }
 
-    let lower = q.to_lowercase();
+    let needle = Needle::new(q, cfg.pinyin);
 
     // "g something": search the web with that engine.
     if let Some((kw, rest)) = q.split_once(' ') {
@@ -82,11 +83,11 @@ pub fn local(query: &str, cfg: &Config) -> Local {
     if long_enough {
         let mut commands = Vec::new();
         if cfg.system_commands {
-            commands.extend(system_commands(&lower));
+            commands.extend(system_commands(&needle));
         }
-        commands.extend(kitje_commands(&lower));
+        commands.extend(kitje_commands(&needle));
         if cfg.settings_pages {
-            commands.extend(settings_pages(&lower));
+            commands.extend(settings_pages(&needle));
         }
         commands.sort_by(|a, b| b.score.cmp(&a.score));
         commands.truncate(4);
@@ -94,7 +95,7 @@ pub fn local(query: &str, cfg: &Config) -> Local {
             out.sections.push(("命令与设置", commands));
         }
         if cfg.windows {
-            let wins = windows_matching(q, 3);
+            let wins = windows_matching(&needle, 3);
             if !wins.is_empty() {
                 out.sections.push(("窗口", wins));
             }
@@ -131,8 +132,8 @@ fn strip_word_prefix<'a>(q: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
-fn best_score(needle: &str, names: &[&str]) -> i64 {
-    names.iter().map(|n| match_score(&n.to_lowercase(), needle)).max().unwrap_or(0)
+fn best_score(needle: &Needle, names: &[&str]) -> i64 {
+    names.iter().map(|n| needle.score(&n.to_lowercase())).max().unwrap_or(0)
 }
 
 fn web_item(engine: &Engine, q: &str) -> Item {
@@ -184,8 +185,7 @@ fn dict_mode(word: &str) -> Local {
     out
 }
 
-fn windows_matching(filter: &str, max: usize) -> Vec<Item> {
-    let needle = filter.to_lowercase();
+fn windows_matching(needle: &Needle, max: usize) -> Vec<Item> {
     let mut items: Vec<Item> = winlist::list()
         .into_iter()
         .filter_map(|w| {
@@ -193,7 +193,7 @@ fn windows_matching(filter: &str, max: usize) -> Vec<Item> {
             let score = if needle.is_empty() {
                 1
             } else {
-                match_score(&w.title.to_lowercase(), &needle).max(match_score(&program.to_lowercase(), &needle))
+                needle.score(&w.title.to_lowercase()).max(needle.score(&program.to_lowercase()))
             };
             if score <= 0 || (max != usize::MAX && score < 400) {
                 return None;
@@ -216,7 +216,7 @@ fn windows_matching(filter: &str, max: usize) -> Vec<Item> {
     items
 }
 
-fn system_commands(needle: &str) -> Vec<Item> {
+fn system_commands(needle: &Needle) -> Vec<Item> {
     use SysCmd::*;
     let list: &[(SysCmd, &str, &str, char, Tint, &[&str])] = &[
         (Lock, "锁定电脑", "系统命令", glyph::LOCK, Tint::Orange, &["锁定电脑", "锁屏", "锁定", "lock", "lock screen"]),
@@ -244,7 +244,7 @@ fn system_commands(needle: &str) -> Vec<Item> {
     out
 }
 
-fn kitje_commands(needle: &str) -> Vec<Item> {
+fn kitje_commands(needle: &Needle) -> Vec<Item> {
     let list: &[(SysCmd, &str, &str, char, &[&str])] = &[
         (SysCmd::KitjeSettings, "kitje 设置", "快捷键、主题、插件和搜索引擎", glyph::SETTINGS, &["kitje 设置", "kitje settings", "kitje", "preferences", "偏好设置"]),
         (SysCmd::KitjeReload, "重新加载 kitje 设置", "kitje", glyph::RELOAD, &["重新加载", "reload kitje", "kitje reload"]),
@@ -314,11 +314,11 @@ const SETTINGS: &[(&str, &str, char, &[&str])] = &[
     ("组策略", "gpedit.msc", glyph::TOOLS, &["group policy", "gpedit"]),
 ];
 
-fn settings_pages(needle: &str) -> Vec<Item> {
+fn settings_pages(needle: &Needle) -> Vec<Item> {
     SETTINGS
         .iter()
         .filter_map(|(title, target, g, names)| {
-            let s = match_score(&title.to_lowercase(), needle).max(best_score(needle, names));
+            let s = needle.score(&title.to_lowercase()).max(best_score(needle, names));
             if s < 550 {
                 return None;
             }
@@ -389,6 +389,17 @@ mod tests {
         assert_eq!(strip_word_prefix("?apple", "?"), Some("apple"));
         assert_eq!(strip_prefix("> dir", ">"), Some(" dir"));
         assert_eq!(strip_prefix("dir", ""), None);
+    }
+
+    #[test]
+    fn commands_match_by_pinyin() {
+        let mut cfg = Config::default();
+        let finds = |l: &Local, a: &Action| l.sections.iter().any(|(_, items)| items.iter().any(|i| &i.action == a));
+        assert!(finds(&local("guanji", &cfg), &Action::System(SysCmd::Shutdown)));
+        assert!(finds(&local("gj", &cfg), &Action::System(SysCmd::Shutdown)));
+        assert!(finds(&local("lanya", &cfg), &Action::Open("ms-settings:bluetooth".into())));
+        cfg.pinyin = false;
+        assert!(!finds(&local("guanji", &cfg), &Action::System(SysCmd::Shutdown)));
     }
 
     #[test]

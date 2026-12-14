@@ -249,6 +249,12 @@ impl Settings {
                     self.mark_changed();
                 }
             });
+            separator(ui, &c);
+            row(ui, &c, "拼音匹配", "用全拼或首字母找应用、窗口和命令，例如 wx 找到微信", |ui| {
+                if toggle(ui, &mut self.cfg.pinyin).changed() {
+                    self.mark_changed();
+                }
+            });
         });
     }
 

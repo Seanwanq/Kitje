@@ -44,6 +44,8 @@ pub struct Config {
     pub hide_on_blur: bool,
     /// Animate the window and the result list.
     pub animations: bool,
+    /// Find names with Chinese characters by their pinyin too (apps, windows, commands, history).
+    pub pinyin: bool,
 
     /// Offer "search the web" under the results.
     pub web_fallback: bool,
@@ -82,6 +84,7 @@ impl Default for Config {
             max_apps: 4,
             hide_on_blur: true,
             animations: true,
+            pinyin: true,
             web_fallback: true,
             default_engine: "g".into(),
             engines: default_engines(),

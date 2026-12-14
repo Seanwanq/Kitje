@@ -11,6 +11,7 @@ mod icons;
 mod ime;
 mod ipc;
 mod item;
+mod matching;
 mod net;
 mod online;
 mod plugins;

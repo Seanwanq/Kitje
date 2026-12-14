@@ -32,8 +32,8 @@ pub fn record(path: &str) {
     let _ = std::fs::write(file(), text);
 }
 
-/// Files and folders (not apps) opened before whose name matches the lowercase `needle`.
-pub fn files_matching(needle: &str) -> Vec<(String, u32)> {
+/// Files and folders (not apps) opened before whose name matches `needle`.
+pub fn files_matching(needle: &crate::matching::Needle) -> Vec<(String, u32)> {
     HISTORY
         .lock()
         .unwrap()
@@ -41,7 +41,7 @@ pub fn files_matching(needle: &str) -> Vec<(String, u32)> {
         .filter(|(path, _)| !path.starts_with("shell:"))
         .filter(|(path, _)| {
             let name = path.rsplit('\\').next().unwrap_or(path).to_lowercase();
-            crate::everything::match_score(&name, needle) > 0
+            needle.score(&name) > 0
         })
         .map(|(p, n)| (p.clone(), *n))
         .collect()
