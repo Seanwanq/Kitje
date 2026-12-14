@@ -84,6 +84,30 @@ fn main() {
         }
         return;
     }
+    if args.iter().any(|a| a == "--quit") {
+        // Used by the installer before it replaces kitje.exe. Exit code: 0 = kitje was running
+        // and has quit, 1 = it was not running, 2 = it is still running.
+        if !ipc::send(ipc::Msg::Quit) {
+            std::process::exit(1);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while win::instance_running("launcher") {
+            if std::time::Instant::now() > deadline {
+                std::process::exit(2);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--autostart") {
+        // Used by the installer: `--autostart on` starts this kitje.exe with Windows.
+        match args.get(i + 1).map(String::as_str) {
+            Some("on") => win::set_autostart(true),
+            Some("off") => win::set_autostart(false),
+            _ => std::process::exit(1),
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--everything") {
         troubleshoot_ui::run_window();
         return;

@@ -1,5 +1,5 @@
 //! A hidden message-only window, so the settings window (and a second `kitje.exe`) can tell
-//! the running launcher to reload its settings or to show itself. Messages arrive on the UI
+//! the running launcher to reload its settings, to show itself, or to quit (the installer). Messages arrive on the UI
 //! thread through the normal message loop, so nothing polls.
 
 use std::sync::OnceLock;
@@ -14,10 +14,12 @@ use windows::core::{HSTRING, PCWSTR};
 
 const WM_RELOAD: u32 = WM_APP + 1;
 const WM_SHOW: u32 = WM_APP + 2;
+const WM_QUIT_KITJE: u32 = WM_APP + 3;
 
 pub enum Msg {
     Reload,
     Show,
+    Quit,
 }
 
 static ON_RELOAD: OnceLock<fn()> = OnceLock::new();
@@ -68,6 +70,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             crate::win::show();
             LRESULT(0)
         }
+        // The same as Quit in the tray menu.
+        WM_QUIT_KITJE => std::process::exit(0),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }
@@ -77,6 +81,7 @@ pub fn send(msg: Msg) -> bool {
     let code = match msg {
         Msg::Reload => WM_RELOAD,
         Msg::Show => WM_SHOW,
+        Msg::Quit => WM_QUIT_KITJE,
     };
     unsafe {
         match FindWindowExW(Some(HWND_MESSAGE), None, &class_name(), PCWSTR::null()) {

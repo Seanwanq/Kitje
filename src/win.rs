@@ -262,6 +262,21 @@ pub fn acquire_mutex(role: &str) -> bool {
     }
 }
 
+/// Whether a kitje process holds the single-instance mutex for `role` (it is gone once that
+/// process has exited).
+pub fn instance_running(role: &str) -> bool {
+    use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    let name = HSTRING::from(format!("Local\\kitje-{role}-single-instance{}", crate::config::instance_tag()));
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name) } {
+        Ok(handle) => {
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(handle);
+            }
+            true
+        }
+        Err(_) => false,
+    }
+}
 /// Open a file, folder, shortcut or `shell:AppsFolder\…` app the way Explorer would.
 pub fn open(path: &str) -> bool {
     shell_execute(path, w!("open"))

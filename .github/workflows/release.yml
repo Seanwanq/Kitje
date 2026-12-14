@@ -1,5 +1,5 @@
 # Pushing a tag vX.Y.Z builds kitje and creates a draft GitHub release for the author to check
-# and publish by hand. Nothing is signed and there is no installer yet.
+# and publish by hand. Nothing is signed yet.
 name: Release
 
 on:
@@ -71,6 +71,23 @@ jobs:
           Copy-Item LICENSE "dist/$name/LICENSE.txt"
           Copy-Item THIRD-PARTY-NOTICES.txt "dist/$name/"
           Compress-Archive -Path "dist/$name/*" -DestinationPath "dist/$name.zip"
+
+      - name: Installer
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Inno Setup 7.1.1, checked against its published SHA-256.
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $sha256 = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP/innosetup.exe"
+          if ((Get-FileHash "$env:RUNNER_TEMP/innosetup.exe" -Algorithm SHA256).Hash -ne $sha256) { throw 'Inno Setup download does not match its SHA-256.' }
+          $is = "$env:RUNNER_TEMP/innosetup"
+          Start-Process "$env:RUNNER_TEMP/innosetup.exe" -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$is"
+          & "$is/ISCC.exe" "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD/dist/kitje-$env:VERSION-x64" installer/kitje.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Checksums
+        run: |
           $sums = Get-ChildItem dist -File | Where-Object Extension -ne '.txt' | Sort-Object Name |
             ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
           [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS.txt", ($sums -join "`n") + "`n")
@@ -84,5 +101,5 @@ jobs:
         run: |
           $flags = @('--draft', '--verify-tag', '--title', "kitje $env:VERSION", '--notes-file', 'release-notes.md')
           if ($env:PRERELEASE -eq 'true') { $flags += '--prerelease' }
-          gh release create $env:GITHUB_REF_NAME @flags "dist/kitje-$env:VERSION-x64.zip" dist/SHA256SUMS.txt
+          gh release create $env:GITHUB_REF_NAME @flags "dist/kitje-$env:VERSION-x64.zip" "dist/kitje-$env:VERSION-setup-x64.exe" dist/SHA256SUMS.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
