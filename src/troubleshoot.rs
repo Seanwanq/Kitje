@@ -322,23 +322,30 @@ fn window_exists(class: &str) -> bool {
     unsafe { FindWindowW(&windows::core::HSTRING::from(class), windows::core::PCWSTR::null()) }.is_ok_and(|h| !h.is_invalid())
 }
 
-/// Look at the machine now. Talks to Everything through the SDK, so call it from one thread.
-pub fn gather() -> Facts {
+/// Look at the machine now, without talking to Everything (`connected` and `db_loaded` stay
+/// false). Safe on any thread, also while the search worker uses the SDK.
+pub fn look() -> Facts {
     let running = running_exe();
     let exe = running.clone().or_else(installed_exe).or_else(|| usual_paths().into_iter().find(|p| p.is_file()));
     let (version, lite) = exe.as_deref().map(exe_info).unwrap_or((None, false));
-    let client_window = window_exists("EVERYTHING_TASKBAR_NOTIFICATION");
-    let (connected, db_loaded) = if client_window { crate::everything::ipc_status() } else { (false, false) };
     Facts {
         lite: lite || exe.as_ref().is_some_and(|p| p.to_string_lossy().to_ascii_lowercase().contains("lite")),
         exe,
         version,
         process: running.is_some(),
         alpha_window: window_exists("EVERYTHING_TASKBAR_NOTIFICATION_(1.5a)"),
-        client_window,
-        connected,
-        db_loaded,
+        client_window: window_exists("EVERYTHING_TASKBAR_NOTIFICATION"),
+        connected: false,
+        db_loaded: false,
     }
+}
+
+/// [`look`], and ask Everything whether it answers and has its index. Talks to Everything
+/// through the SDK, so call it only where no search worker runs.
+pub fn gather() -> Facts {
+    let facts = look();
+    let (connected, db_loaded) = if facts.client_window { crate::everything::ipc_status() } else { (false, false) };
+    Facts { connected, db_loaded, ..facts }
 }
 
 /// Start Everything in the background (tray only). False if it cannot be found.

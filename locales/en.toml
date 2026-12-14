@@ -26,6 +26,7 @@ copy_hint = "{detail} · Enter to copy"
 enter = "Enter"
 enter_confirm = "Enter to confirm"
 confirm = "Press Enter again to confirm: {title}. Esc to cancel"
+files_need_everything = "File search needs Everything. Press Enter to install it"
 everything_subtitle = "kitje searches files with Everything"
 app_subtitle = "Application"
 
@@ -50,6 +51,7 @@ admin = "Administrator"
 run = "Run"
 switch = "Switch"
 execute = "Run"
+install_everything = "Install Everything"
 start_everything = "Start Everything"
 
 [dictionary]
@@ -189,6 +191,10 @@ new_engine = "New engine"
 [settings.files]
 running = "Running; file search works"
 not_running = "Not running: kitje needs Everything to search files"
+use_everything = "Search files with Everything"
+use_everything_desc = "When off, kitje searches apps, windows and commands only, and stays quiet about Everything"
+hint = "Suggest installing Everything in the results"
+hint_desc = "A grey row where file results would be"
 running_badge = "● Running"
 start = "Start Everything"
 excludes_help = "Excluded paths: files whose path contains one of these never show up. One per line."
@@ -257,3 +263,11 @@ no_winget = "This PC has no winget. Please install Everything from the download 
 cancelled = "The install was cancelled in User Account Control. You can also use the download page."
 failed = "The install failed. Please install Everything from the download page."
 not_started = "Everything is installed but did not start. Try Start."
+
+[faults]
+start_failed = "Everything is not running and could not be started"
+unreachable = "Everything is running, but kitje cannot reach it"
+query_failed = "An Everything search failed"
+alpha = "kitje does not support Everything 1.5 alpha yet"
+uninstalled = "Everything is gone; it may have been uninstalled"
+click = "Click here to open the Everything troubleshooter."

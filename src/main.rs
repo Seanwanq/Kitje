@@ -9,6 +9,7 @@ mod catalog;
 mod config;
 mod currency;
 mod everything;
+mod faults;
 mod history;
 mod i18n;
 mod icons;
@@ -104,9 +105,8 @@ fn main() {
     }
 
     autostart::fix_path();
-    if !win::everything_running() {
-        win::start_everything();
-    }
+    // Starts Everything if needed, and notifies if something is wrong with it.
+    faults::check_in_background();
     let cfg = config::get();
     tray::register_hotkey();
     let _tray = tray::create();

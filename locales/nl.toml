@@ -27,6 +27,7 @@ copy_hint = "{detail} · Enter om te kopiëren"
 enter = "Enter"
 enter_confirm = "Enter om te bevestigen"
 confirm = "Druk nogmaals op Enter om te bevestigen: {title}. Esc om te annuleren"
+files_need_everything = "Bestanden zoeken vraagt om Everything. Druk op Enter om het te installeren"
 everything_subtitle = "kitje zoekt bestanden met Everything"
 app_subtitle = "App"
 
@@ -51,6 +52,7 @@ admin = "Administrator"
 run = "Uitvoeren"
 switch = "Wisselen"
 execute = "Uitvoeren"
+install_everything = "Everything installeren"
 start_everything = "Everything starten"
 
 [dictionary]
@@ -190,6 +192,10 @@ new_engine = "Nieuwe zoekmachine"
 [settings.files]
 running = "Actief; bestanden zoeken werkt"
 not_running = "Niet actief: kitje heeft Everything nodig om bestanden te zoeken"
+use_everything = "Bestanden zoeken met Everything"
+use_everything_desc = "Uit: kitje zoekt alleen apps, vensters en opdrachten, en meldt niets over Everything"
+hint = "Installatie van Everything voorstellen in de resultaten"
+hint_desc = "Een grijze regel waar bestandsresultaten zouden staan"
 running_badge = "● Actief"
 start = "Everything starten"
 excludes_help = "Uitgesloten paden: bestanden waarvan het pad een van deze bevat, worden nooit getoond. Eén per regel."
@@ -258,3 +264,11 @@ no_winget = "Deze pc heeft geen winget. Installeer Everything via de downloadpag
 cancelled = "De installatie is geannuleerd in Gebruikersaccountbeheer. Je kunt ook de downloadpagina gebruiken."
 failed = "De installatie is mislukt. Installeer Everything via de downloadpagina."
 not_started = "Everything is geïnstalleerd, maar niet gestart. Probeer Starten."
+
+[faults]
+start_failed = "Everything is niet actief en kon niet worden gestart"
+unreachable = "Everything is actief, maar kitje kan het niet bereiken"
+query_failed = "Een zoekopdracht in Everything is mislukt"
+alpha = "kitje ondersteunt Everything 1.5 alpha nog niet"
+uninstalled = "Everything is verdwenen; misschien is het verwijderd"
+click = "Klik hier om de Everything-probleemoplosser te openen."

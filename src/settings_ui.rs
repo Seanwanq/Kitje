@@ -512,6 +512,24 @@ impl Settings {
 
     fn page_files(&mut self, ui: &mut Ui) {
         let c = Colors::new(self.dark);
+        let mut changed = false;
+        card(ui, &c, |ui| {
+            row(ui, &c, &t("settings.files.use_everything"), &t("settings.files.use_everything_desc"), |ui| {
+                changed |= toggle(ui, &mut self.cfg.use_everything).changed();
+            });
+            if !self.cfg.use_everything {
+                separator(ui, &c);
+                row(ui, &c, &t("settings.files.hint"), &t("settings.files.hint_desc"), |ui| {
+                    changed |= toggle(ui, &mut self.cfg.files_hint).changed();
+                });
+            }
+        });
+        if changed {
+            self.mark_changed();
+        }
+        if !self.cfg.use_everything {
+            return;
+        }
         card(ui, &c, |ui| {
             let running = win::everything_running();
             row(
@@ -523,6 +541,9 @@ impl Settings {
                     if running {
                         ui.label(RichText::new(t("settings.files.running_badge")).color(Color32::from_rgb(48, 176, 82)));
                     } else if ui.button(t("settings.files.start")).clicked() && !win::start_everything() {
+                        win::open_troubleshooter();
+                    }
+                    if ui.button(t("tray.everything")).clicked() {
                         win::open_troubleshooter();
                     }
                 },

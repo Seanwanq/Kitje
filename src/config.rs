@@ -40,6 +40,11 @@ pub struct Config {
     pub number_format: String,
     /// Local currency: "auto" (the currency of the Windows regional format) or a code like "EUR".
     pub local_currency: String,
+    /// Search files with Everything. Off is fallback mode: apps, windows, commands and the
+    /// calculator only, and never a notification about Everything.
+    pub use_everything: bool,
+    /// In fallback mode, show a grey row where files would be, offering to install Everything.
+    pub files_hint: bool,
     /// Window width in logical pixels.
     pub width: f32,
     /// Maximum number of result rows (section headers not counted).
@@ -88,6 +93,8 @@ impl Default for Config {
             language: "auto".into(),
             number_format: "auto".into(),
             local_currency: "auto".into(),
+            use_everything: true,
+            files_hint: true,
             width: 720.0,
             max_results: 9,
             max_apps: 4,

@@ -105,6 +105,8 @@ pub struct Kitje {
     cfg: Config,
     query: String,
     sent_query: String,
+    /// When kitje last looked into an Everything failure.
+    fault_checked: Option<Instant>,
     next_id: u64,
 
     // Inputs to the result list.
@@ -175,6 +177,7 @@ impl Kitje {
             cfg,
             query: String::new(),
             sent_query: String::new(),
+            fault_checked: None,
             next_id: 0,
             local: Local::default(),
             files: None,
@@ -285,9 +288,23 @@ impl Kitje {
         self.rebuild();
     }
 
+    /// A search could not use Everything: find out why and notify (once per kind per run).
+    fn everything_failed(&mut self, unreachable: bool) {
+        if self.fault_checked.is_some_and(|at| at.elapsed() < Duration::from_secs(30)) {
+            return;
+        }
+        self.fault_checked = Some(Instant::now());
+        if unreachable {
+            crate::faults::check_in_background();
+        } else {
+            crate::faults::report(crate::faults::Fault::QueryFailed);
+        }
+    }
+
     fn receive(&mut self) {
         let mut changed = false;
-        for r in self.search_rx.try_iter() {
+        let responses: Vec<_> = self.search_rx.try_iter().collect();
+        for r in responses {
             if r.id == self.next_id {
                 crate::trace(&format!(
                     "recv #{} {} hits after {} ms",
@@ -295,6 +312,9 @@ impl Kitje {
                     r.hits.len(),
                     self.sent_at.elapsed().as_millis()
                 ));
+                if r.error.is_some() {
+                    self.everything_failed(r.unreachable);
+                }
                 self.files_done = r.done;
                 self.files = Some(r);
                 changed = true;
@@ -424,6 +444,11 @@ impl Kitje {
             let mut it = Item::new(err, t("launcher.everything_subtitle"), Icon::Glyph(glyph::WARNING, Tint::Orange), Action::StartEverything);
             it.score = 0;
             push_section(t("launcher.section.files"), vec![it], &mut items, &mut rows);
+        } else if !self.cfg.use_everything && self.cfg.files_hint && !local.exclusive {
+            // Fallback mode: where files would be, say how to get them.
+            let mut it = Item::new(t("launcher.files_need_everything"), t("launcher.everything_subtitle"), Icon::Glyph(glyph::FOLDER, Tint::Gray), Action::Troubleshoot);
+            it.score = 0;
+            push_section(t("launcher.section.files"), vec![it], &mut items, &mut rows);
         }
 
         // Dictionary.
@@ -487,6 +512,10 @@ impl Kitje {
                 if !win::start_everything() {
                     win::open_troubleshooter();
                 }
+                win::hide();
+            }
+            Action::Troubleshoot => {
+                win::open_troubleshooter();
                 win::hide();
             }
             Action::Open(path) => {
@@ -910,6 +939,7 @@ fn footer_actions(item: &Item) -> Vec<(&'static str, &'static str)> {
         (Action::Switch(_), _) => out.push(("launcher.footer.switch", "Enter")),
         (Action::System(_), _) => out.push(("launcher.footer.execute", "Enter")),
         (Action::StartEverything, _) => out.push(("launcher.footer.start_everything", "Enter")),
+        (Action::Troubleshoot, _) => out.push(("launcher.footer.install_everything", "Enter")),
         (Action::None, _) => {}
     }
     out

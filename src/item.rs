@@ -64,6 +64,8 @@ pub enum Action {
     Launch { exe: String, args: String },
     Copy(String),
     StartEverything,
+    /// Open the Everything troubleshooter (the hint row in fallback mode).
+    Troubleshoot,
     /// A command line, run in a console.
     Run(String),
     /// Bring this window (HWND) to the front.

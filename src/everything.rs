@@ -76,6 +76,8 @@ pub struct Response {
     pub hits: Vec<Hit>,
     /// Set when Everything could not be reached.
     pub error: Option<String>,
+    /// The error is that Everything does not answer at all (rather than a failed search).
+    pub unreachable: bool,
     /// No more stages will follow for this search.
     pub done: bool,
 }
@@ -139,12 +141,13 @@ pub fn spawn(on_result: impl Fn() + Send + 'static) -> (Sender<Request>, Receive
                 let mut search = Search::new(&job.query, &job.excludes);
                 let send = |search: &Search, done: bool| {
                     let ok = resp_tx
-                        .send(Response { id: job.id, hits: search.ranked(), error: search.error.clone(), done })
+                        .send(Response { id: job.id, hits: search.ranked(), error: search.error.clone(), unreachable: search.unreachable, done })
                         .is_ok();
                     on_result();
                     ok
                 };
-                let stages = search.file_stages();
+                // In fallback mode kitje does not ask Everything at all.
+                let stages = if crate::config::get().use_everything { search.file_stages() } else { Vec::new() };
                 let last = stages.len();
                 // Stage 0: apps and history, no Everything round trip.
                 search.add_local();
@@ -199,7 +202,7 @@ struct Raw {
     run_count: u32,
 }
 
-fn query(search: &str, sort: u32, max: u32) -> Result<Vec<Raw>, String> {
+fn query(search: &str, sort: u32, max: u32) -> Result<Vec<Raw>, (String, bool)> {
     let started = std::time::Instant::now();
     let result = query_inner(search, sort, max);
     if std::env::var_os("KITJE_TRACE").is_some() {
@@ -222,7 +225,8 @@ pub fn bench(search: &str, sort: u32, max: u32) {
     }
 }
 
-fn query_inner(search: &str, sort: u32, max: u32) -> Result<Vec<Raw>, String> {
+/// The error text, and whether Everything did not answer at all.
+fn query_inner(search: &str, sort: u32, max: u32) -> Result<Vec<Raw>, (String, bool)> {
     let w = wide(search);
     unsafe {
         ffi::Everything_SetSearchW(w.as_ptr());
@@ -233,9 +237,9 @@ fn query_inner(search: &str, sort: u32, max: u32) -> Result<Vec<Raw>, String> {
         if ffi::Everything_QueryW(1) == 0 {
             let err = ffi::Everything_GetLastError();
             return Err(if err == ERROR_IPC {
-                crate::i18n::t("everything.not_running")
+                (crate::i18n::t("everything.not_running"), true)
             } else {
-                crate::i18n::tf("everything.query_failed", &[("code", &err.to_string())])
+                (crate::i18n::tf("everything.query_failed", &[("code", &err.to_string())]), false)
             });
         }
         let n = ffi::Everything_GetNumResults();
@@ -271,6 +275,7 @@ struct Search {
     hits: Vec<Hit>,
     seen: HashSet<String>,
     error: Option<String>,
+    unreachable: bool,
 }
 
 impl Search {
@@ -280,7 +285,7 @@ impl Search {
         // Start-menu shortcuts are already listed as apps.
         excludes.extend(start_menu_roots().into_iter().map(|r| r.to_lowercase()));
         let matcher = Needle::new(&q, crate::config::get().pinyin);
-        Self { needle: q.to_lowercase(), matcher, q, excludes, hits: Vec::new(), seen: HashSet::new(), error: None }
+        Self { needle: q.to_lowercase(), matcher, q, excludes, hits: Vec::new(), seen: HashSet::new(), error: None, unreachable: false }
     }
 
     fn ranked(&self) -> Vec<Hit> {
@@ -338,14 +343,16 @@ impl Search {
     fn run(&mut self, stage: &Stage) -> bool {
         match query(&stage.search, SORT_DATE_MODIFIED_DESCENDING, stage.max) {
             Ok(raws) => {
+                crate::faults::mark_working();
                 let n = raws.len().max(1) as i64;
                 for (i, r) in raws.into_iter().enumerate() {
                     self.add_file(r, stage.recency * (n - i as i64) / n, false);
                 }
                 true
             }
-            Err(e) => {
+            Err((e, unreachable)) => {
                 self.error = Some(e);
+                self.unreachable = unreachable;
                 false
             }
         }
