@@ -104,7 +104,22 @@ fn index(lang: Lang) -> usize {
 }
 
 pub fn current() -> Lang {
+    #[cfg(test)]
+    if let Some(lang) = TEST_LANG.get() {
+        return lang;
+    }
     Lang::ALL[CURRENT.load(Ordering::Relaxed) as usize % 3]
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_LANG: std::cell::Cell<Option<Lang>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests run in parallel: each sets the language for its own thread.
+#[cfg(test)]
+pub fn set_test_language(lang: Lang) {
+    TEST_LANG.set(Some(lang));
 }
 
 pub fn set(lang: Lang) {

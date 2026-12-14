@@ -15,3 +15,93 @@ section = "Taal en regio"
 interface = "Weergavetaal"
 interface_desc = "De taal waarin kitje zijn teksten toont"
 follow_system = "Zelfde als Windows"
+
+[launcher]
+hint = "Zoek apps, bestanden en opdrachten, of typ een som"
+copy_hint = "{detail} · Enter om te kopiëren"
+enter = "Enter"
+enter_confirm = "Enter om te bevestigen"
+confirm = "Druk nogmaals op Enter om te bevestigen: {title}. Esc om te annuleren"
+everything_subtitle = "kitje zoekt bestanden met Everything"
+app_subtitle = "App"
+
+[launcher.section]
+top = "Beste resultaat"
+apps = "Apps"
+commands = "Opdrachten en instellingen"
+windows = "Vensters"
+folders = "Mappen"
+files = "Bestanden"
+dictionary = "Woordenboek"
+web = "Web"
+
+[launcher.footer]
+run_as_admin = "Als administrator uitvoeren"
+open = "Openen"
+copy_path = "Pad kopiëren"
+reveal = "In map tonen"
+open_in_browser = "Openen in browser"
+copy = "Kopiëren"
+admin = "Administrator"
+run = "Uitvoeren"
+switch = "Wisselen"
+execute = "Uitvoeren"
+start_everything = "Everything starten"
+
+[dictionary]
+mode = "Woordenboek"
+prompt = "Typ een Engels of Chinees woord"
+prompt_desc = "Youdao-woordenboek · Engels ↔ Chinees"
+open_web = "“{word}” opzoeken op Youdao"
+open_web_desc = "Volledige betekenissen, voorbeelden en uitspraak in je browser"
+no_results = "Geen betekenissen gevonden"
+try_other = "Probeer een andere spelling"
+failed = "Opzoeken mislukt: {error}"
+check_network = "Controleer je netwerkverbinding"
+bad_data = "Het woordenboek stuurde gegevens die kitje niet kan lezen"
+
+[windows]
+mode = "Vensters"
+none = "Geen overeenkomende vensters"
+switch_to = "Naar venster wisselen · {program}"
+
+[url]
+open = "{url} openen"
+desc = "Webadres · opent in je browser"
+
+[web]
+search = "Zoeken op {engine} naar “{query}”"
+desc = "Zoeken op het web · typ “{keyword} woorden” om direct op {engine} te zoeken"
+
+[shell]
+mode = "Opdrachtregel"
+cmd = "Opdrachtprompt"
+prompt = "Typ een opdracht om uit te voeren"
+runs_in = "Wordt uitgevoerd in {shell}"
+run = "{command} uitvoeren"
+run_desc = "Wordt uitgevoerd in {shell} · Ctrl+Shift+Enter voert uit als administrator"
+
+[everything]
+not_running = "Everything draait niet. Druk op Enter om het te starten"
+query_failed = "Zoeken met Everything is mislukt (fout {code})"
+
+[network]
+no_connection = "Geen verbinding met het netwerk"
+request_failed = "Het verzoek is mislukt"
+status = "De server antwoordde {status}"
+read_failed = "Kon het antwoord niet lezen"
+
+[calc]
+calculator = "Rekenmachine"
+units = "Eenheden omrekenen · {from} → {to}"
+base = "Talstelsel omrekenen · {base}"
+hex = "hexadecimaal"
+dec = "decimaal"
+bin = "binair"
+oct = "octaal"
+
+[currency]
+detail = "Valuta · {amount} {from} {from_name} → {to_name} · {when}"
+just_now = "koersen zojuist bijgewerkt"
+hours_ago = "koersen van {hours} uur geleden"
+fetching = "Valuta · wisselkoersen ophalen…"

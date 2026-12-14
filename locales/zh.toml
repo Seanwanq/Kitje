@@ -14,3 +14,93 @@ section = "语言和区域"
 interface = "界面语言"
 interface_desc = "kitje 显示文字所用的语言"
 follow_system = "跟随系统"
+
+[launcher]
+hint = "搜索应用、文件、命令，或输入算式"
+copy_hint = "{detail} · 按 Enter 复制"
+enter = "Enter"
+enter_confirm = "Enter 确认"
+confirm = "再按一次 Enter 确认{title}，Esc 取消"
+everything_subtitle = "kitje 用 Everything 搜索文件"
+app_subtitle = "应用"
+
+[launcher.section]
+top = "最佳匹配"
+apps = "应用"
+commands = "命令与设置"
+windows = "窗口"
+folders = "文件夹"
+files = "文件"
+dictionary = "词典"
+web = "网页"
+
+[launcher.footer]
+run_as_admin = "以管理员身份运行"
+open = "打开"
+copy_path = "复制路径"
+reveal = "打开所在位置"
+open_in_browser = "在浏览器中打开"
+copy = "复制"
+admin = "管理员"
+run = "运行"
+switch = "切换"
+execute = "执行"
+start_everything = "启动 Everything"
+
+[dictionary]
+mode = "词典"
+prompt = "输入要查的单词或中文"
+prompt_desc = "有道词典 · 英汉互查"
+open_web = "在有道词典中查看 “{word}”"
+open_web_desc = "打开浏览器查看完整释义、例句和发音"
+no_results = "没有找到释义"
+try_other = "试试别的拼写"
+failed = "查询失败：{error}"
+check_network = "检查网络连接"
+bad_data = "词典返回了无法识别的数据"
+
+[windows]
+mode = "窗口"
+none = "没有匹配的窗口"
+switch_to = "切换到窗口 · {program}"
+
+[url]
+open = "打开 {url}"
+desc = "网址 · 在浏览器中打开"
+
+[web]
+search = "在 {engine} 中搜索 “{query}”"
+desc = "网页搜索 · 输入 “{keyword} 关键词” 直接用 {engine} 搜索"
+
+[shell]
+mode = "命令行"
+cmd = "命令提示符"
+prompt = "输入要运行的命令"
+runs_in = "在{shell}中运行"
+run = "运行 {command}"
+run_desc = "在{shell}中运行 · Ctrl+Shift+Enter 以管理员身份运行"
+
+[everything]
+not_running = "Everything 没有运行，按 Enter 启动它"
+query_failed = "Everything 查询失败（错误 {code}）"
+
+[network]
+no_connection = "无法连接网络"
+request_failed = "网络请求失败"
+status = "服务器返回 {status}"
+read_failed = "读取网络数据失败"
+
+[calc]
+calculator = "计算器"
+units = "单位换算 · {from} → {to}"
+base = "进制转换 · {base}"
+hex = "十六进制"
+dec = "十进制"
+bin = "二进制"
+oct = "八进制"
+
+[currency]
+detail = "汇率换算 · {amount} {from} {from_name} → {to_name} · {when}"
+just_now = "刚刚更新"
+hours_ago = "{hours} 小时前的汇率"
+fetching = "汇率换算 · 正在获取汇率…"

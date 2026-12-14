@@ -107,7 +107,7 @@ impl Item {
 
     pub fn from_hit(h: &Hit) -> Self {
         let subtitle = match h.kind {
-            Kind::App => "应用".to_string(),
+            Kind::App => crate::i18n::t("launcher.app_subtitle"),
             _ => h.dir.clone(),
         };
         Self {

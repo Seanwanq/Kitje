@@ -7,6 +7,8 @@ use windows::Win32::Networking::WinInet::{
 };
 use windows::core::{HSTRING, PCWSTR};
 
+use crate::i18n::{t, tf};
+
 const INTERNET_OPEN_TYPE_PRECONFIG: u32 = 0;
 const INTERNET_FLAG_RELOAD: u32 = 0x8000_0000;
 const INTERNET_FLAG_NO_CACHE_WRITE: u32 = 0x0400_0000;
@@ -40,7 +42,7 @@ pub fn get(url: &str, timeout_ms: u32) -> Result<String, String> {
             0,
         ));
         if session.0.is_null() {
-            return Err("无法连接网络".into());
+            return Err(t("network.no_connection"));
         }
         for opt in [INTERNET_OPTION_CONNECT_TIMEOUT, INTERNET_OPTION_SEND_TIMEOUT, INTERNET_OPTION_RECEIVE_TIMEOUT] {
             let _ = InternetSetOptionW(
@@ -58,7 +60,7 @@ pub fn get(url: &str, timeout_ms: u32) -> Result<String, String> {
             None,
         ));
         if request.0.is_null() {
-            return Err("网络请求失败".into());
+            return Err(t("network.request_failed"));
         }
         let mut status = 0u32;
         let mut len = size_of::<u32>() as u32;
@@ -72,14 +74,14 @@ pub fn get(url: &str, timeout_ms: u32) -> Result<String, String> {
         .is_ok()
             && status >= 400
         {
-            return Err(format!("服务器返回 {status}"));
+            return Err(tf("network.status", &[("status", &status.to_string())]));
         }
         let mut body = Vec::new();
         let mut buf = [0u8; 16 * 1024];
         loop {
             let mut read = 0u32;
             if InternetReadFile(request.0, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut read).is_err() {
-                return Err("读取网络数据失败".into());
+                return Err(t("network.read_failed"));
             }
             if read == 0 {
                 break;

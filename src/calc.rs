@@ -8,6 +8,8 @@
 
 use std::f64::consts::{E, GOLDEN_RATIO, PI, TAU};
 
+use crate::i18n::{t, tf};
+
 /// A calculator hit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
@@ -42,7 +44,7 @@ pub fn evaluate(input: &str) -> Option<Answer> {
         return None; // a bare number/constant is a search, not a calculation
     }
     let text = fmt_num(v, 12);
-    Some(Answer { value: text.clone(), copy: text, detail: "计算器".into() })
+    Some(Answer { value: text.clone(), copy: text, detail: t("calc.calculator") })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -637,13 +639,13 @@ fn base_target(t: &[Tok]) -> Option<u32> {
 fn base_answer(left: &[Tok], radix: u32) -> Option<Answer> {
     let n = to_int(eval_all(left)?)?;
     let (sign, m) = (if n < 0 { "-" } else { "" }, n.unsigned_abs());
-    let (text, zh) = match radix {
-        16 => (format!("{sign}0x{m:X}"), "十六进制"),
-        2 => (format!("{sign}0b{m:b}"), "二进制"),
-        8 => (format!("{sign}0o{m:o}"), "八进制"),
-        _ => (n.to_string(), "十进制"),
+    let (text, name) = match radix {
+        16 => (format!("{sign}0x{m:X}"), "calc.hex"),
+        2 => (format!("{sign}0b{m:b}"), "calc.bin"),
+        8 => (format!("{sign}0o{m:o}"), "calc.oct"),
+        _ => (n.to_string(), "calc.dec"),
     };
-    Some(Answer { value: text.clone(), copy: text, detail: format!("进制转换 · {zh}") })
+    Some(Answer { value: text.clone(), copy: text, detail: tf("calc.base", &[("base", &t(name))]) })
 }
 
 /// Converts `left` (an expression followed by a unit) into `to`.
@@ -671,7 +673,7 @@ fn unit_answer(left: &[Tok], to: &'static Unit) -> Option<Answer> {
         return Some(Answer {
             value: format!("{num} {}", to.sym),
             copy: num,
-            detail: format!("单位换算 · {} → {}", from.zh, to.zh),
+            detail: tf("calc.units", &[("from", from.display_name()), ("to", to.display_name())]),
         });
     }
     None
@@ -708,6 +710,13 @@ struct Unit {
     offset: f64,
     /// Extra accepted spellings, matched case-insensitively.
     names: &'static [&'static str],
+}
+
+impl Unit {
+    /// The unit's name in the subtitle: the Chinese name in Chinese, the symbol otherwise.
+    fn display_name(&self) -> &'static str {
+        if crate::i18n::current() == crate::i18n::Lang::Zh { self.zh } else { self.sym }
+    }
 }
 
 const fn u(cat: Cat, sym: &'static str, zh: &'static str, factor: f64, names: &'static [&'static str]) -> Unit {
@@ -935,6 +944,7 @@ mod tests {
 
     #[test]
     fn answer_fields_for_plain_math() {
+        crate::i18n::set_test_language(crate::i18n::Lang::Zh);
         let a = evaluate("6*7").unwrap();
         assert_eq!(a, Answer { value: "42".into(), copy: "42".into(), detail: "计算器".into() });
     }
@@ -1103,6 +1113,7 @@ mod tests {
 
     #[test]
     fn base_conversion() {
+        crate::i18n::set_test_language(crate::i18n::Lang::Zh);
         let a = evaluate("255 to hex").unwrap();
         assert_eq!(a, Answer { value: "0xFF".into(), copy: "0xFF".into(), detail: "进制转换 · 十六进制".into() });
         ok("0xff to dec", "255");
@@ -1125,6 +1136,7 @@ mod tests {
 
     #[test]
     fn unit_conversion_fields() {
+        crate::i18n::set_test_language(crate::i18n::Lang::Zh);
         let a = evaluate("10 km to mi").unwrap();
         assert_eq!(a.value, "6.213711922 mi");
         assert_eq!(a.copy, "6.213711922");
@@ -1133,6 +1145,10 @@ mod tests {
         assert_eq!(t.value, "37.77777778 °C");
         assert_eq!(t.detail, "单位换算 · 华氏度 → 摄氏度");
         assert_eq!(evaluate("1 psi to pa").unwrap().detail, "单位换算 · psi → 帕");
+        crate::i18n::set_test_language(crate::i18n::Lang::En);
+        assert_eq!(evaluate("10 km to mi").unwrap().detail, "Unit conversion · km → mi");
+        crate::i18n::set_test_language(crate::i18n::Lang::Nl);
+        assert_eq!(evaluate("255 to hex").unwrap().detail, "Talstelsel omrekenen · hexadecimaal");
     }
 
     #[test]

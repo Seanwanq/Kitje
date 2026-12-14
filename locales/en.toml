@@ -14,3 +14,93 @@ section = "Language & region"
 interface = "Interface language"
 interface_desc = "The language kitje shows its text in"
 follow_system = "Same as Windows"
+
+[launcher]
+hint = "Search apps, files and commands, or type a sum"
+copy_hint = "{detail} · Enter to copy"
+enter = "Enter"
+enter_confirm = "Enter to confirm"
+confirm = "Press Enter again to confirm: {title}. Esc to cancel"
+everything_subtitle = "kitje searches files with Everything"
+app_subtitle = "Application"
+
+[launcher.section]
+top = "Top hit"
+apps = "Applications"
+commands = "Commands & settings"
+windows = "Windows"
+folders = "Folders"
+files = "Files"
+dictionary = "Dictionary"
+web = "Web"
+
+[launcher.footer]
+run_as_admin = "Run as administrator"
+open = "Open"
+copy_path = "Copy path"
+reveal = "Show in folder"
+open_in_browser = "Open in browser"
+copy = "Copy"
+admin = "Administrator"
+run = "Run"
+switch = "Switch"
+execute = "Run"
+start_everything = "Start Everything"
+
+[dictionary]
+mode = "Dictionary"
+prompt = "Type an English or Chinese word"
+prompt_desc = "Youdao dictionary · English ↔ Chinese"
+open_web = "Look up “{word}” on Youdao"
+open_web_desc = "Full definitions, examples and pronunciation in your browser"
+no_results = "No definitions found"
+try_other = "Try another spelling"
+failed = "Lookup failed: {error}"
+check_network = "Check your network connection"
+bad_data = "The dictionary sent data kitje can't read"
+
+[windows]
+mode = "Windows"
+none = "No matching windows"
+switch_to = "Switch to window · {program}"
+
+[url]
+open = "Open {url}"
+desc = "Web address · opens in your browser"
+
+[web]
+search = "Search {engine} for “{query}”"
+desc = "Web search · type “{keyword} words” to search {engine} directly"
+
+[shell]
+mode = "Command line"
+cmd = "Command Prompt"
+prompt = "Type a command to run"
+runs_in = "Runs in {shell}"
+run = "Run {command}"
+run_desc = "Runs in {shell} · Ctrl+Shift+Enter runs it as administrator"
+
+[everything]
+not_running = "Everything isn't running. Press Enter to start it"
+query_failed = "Searching with Everything failed (error {code})"
+
+[network]
+no_connection = "Can't connect to the network"
+request_failed = "The request failed"
+status = "The server answered {status}"
+read_failed = "Couldn't read the answer"
+
+[calc]
+calculator = "Calculator"
+units = "Unit conversion · {from} → {to}"
+base = "Base conversion · {base}"
+hex = "hexadecimal"
+dec = "decimal"
+bin = "binary"
+oct = "octal"
+
+[currency]
+detail = "Currency · {amount} {from} {from_name} → {to_name} · {when}"
+just_now = "rates just updated"
+hours_ago = "rates from {hours} h ago"
+fetching = "Currency · getting exchange rates…"

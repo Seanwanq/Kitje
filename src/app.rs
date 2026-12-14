@@ -12,6 +12,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::config::{self, Config};
 use crate::everything::{self, Hit, Kind, Request, Response};
+use crate::i18n::{t, tf};
 use crate::icons::{self, Icons};
 use crate::ime::Composition;
 use crate::item::{Action, Icon, Item, SysCmd, Tint, glyph};
@@ -39,7 +40,7 @@ enum How {
 }
 
 enum Row {
-    Header(&'static str),
+    Header(String),
     Item(usize),
 }
 
@@ -326,7 +327,7 @@ impl Kitje {
             self.selected = 0;
             return;
         }
-        fn push_section(title: &'static str, section: Vec<Item>, items: &mut Vec<Item>, rows: &mut Vec<Row>) {
+        fn push_section(title: String, section: Vec<Item>, items: &mut Vec<Item>, rows: &mut Vec<Row>) {
             if section.is_empty() {
                 return;
             }
@@ -339,7 +340,7 @@ impl Kitje {
 
         let local = &self.local;
         let mut hits: Vec<Hit> = self.files.as_ref().map(|r| r.hits.clone()).unwrap_or_default();
-        let mut local_sections: Vec<(&'static str, Vec<Item>)> = local.sections.clone();
+        let mut local_sections: Vec<(String, Vec<Item>)> = local.sections.clone();
 
         // Top hit: an answer, a forced plugin result, or the best of files and commands.
         let mut top: Option<Item> = None;
@@ -347,7 +348,7 @@ impl Kitje {
             if let Some(a) = calc::evaluate(&q) {
                 top = Some(Item::new(
                     a.value,
-                    format!("{} · 按 Enter 复制", a.detail),
+                    tf("launcher.copy_hint", &[("detail", &a.detail)]),
                     Icon::Glyph(glyph::CALC, Tint::Orange),
                     Action::Copy(a.copy),
                 ));
@@ -356,13 +357,13 @@ impl Kitje {
                     top = Some(match online::convert(&cq) {
                         Some(a) => Item::new(
                             a.value,
-                            format!("{} · 按 Enter 复制", a.detail),
+                            tf("launcher.copy_hint", &[("detail", &a.detail)]),
                             Icon::Glyph(glyph::MONEY, Tint::Green),
                             Action::Copy(a.copy),
                         ),
                         None => Item::new(
                             format!("{} {} → {}", cq.amount, cq.from, cq.to),
-                            "汇率换算 · 正在获取汇率…",
+                            t("currency.fetching"),
                             Icon::Glyph(glyph::MONEY, Tint::Green),
                             Action::None,
                         ),
@@ -388,8 +389,8 @@ impl Kitje {
                 _ => {}
             }
         }
-        if let Some(t) = top {
-            push_section("最佳匹配", vec![t], &mut items, &mut rows);
+        if let Some(top) = top {
+            push_section(t("launcher.section.top"), vec![top], &mut items, &mut rows);
         }
 
         // `max_results` counts result rows. Commands and windows get a couple of rows first,
@@ -411,17 +412,17 @@ impl Kitje {
         let apps = take(Kind::App, self.cfg.max_apps, &mut room, &hits);
         let folders = take(Kind::Folder, 3, &mut room, &hits);
         let files = take(Kind::File, usize::MAX, &mut room, &hits);
-        push_section("应用", apps, &mut items, &mut rows);
+        push_section(t("launcher.section.apps"), apps, &mut items, &mut rows);
         for (title, section) in local_sections {
             push_section(title, section, &mut items, &mut rows);
         }
-        push_section("文件夹", folders, &mut items, &mut rows);
-        push_section("文件", files, &mut items, &mut rows);
+        push_section(t("launcher.section.folders"), folders, &mut items, &mut rows);
+        push_section(t("launcher.section.files"), files, &mut items, &mut rows);
 
         if let Some(err) = self.files.as_ref().and_then(|r| r.error.clone()) {
-            let mut it = Item::new(err, "kitje 用 Everything 搜索文件", Icon::Glyph(glyph::WARNING, Tint::Orange), Action::StartEverything);
+            let mut it = Item::new(err, t("launcher.everything_subtitle"), Icon::Glyph(glyph::WARNING, Tint::Orange), Action::StartEverything);
             it.score = 0;
-            push_section("文件", vec![it], &mut items, &mut rows);
+            push_section(t("launcher.section.files"), vec![it], &mut items, &mut rows);
         }
 
         // Dictionary.
@@ -435,24 +436,24 @@ impl Kitje {
                         Item::new(e.word.clone(), e.meaning.clone(), Icon::Glyph(glyph::BOOK, Tint::Green), Action::Copy(copy))
                     })
                     .collect();
-                push_section("词典", section, &mut items, &mut rows);
+                push_section(t("launcher.section.dictionary"), section, &mut items, &mut rows);
             }
             Dict::Done(Ok(_)) => push_section(
-                "词典",
-                vec![Item::new("没有找到释义", "试试别的拼写", Icon::Glyph(glyph::BOOK, Tint::Gray), Action::None)],
+                t("launcher.section.dictionary"),
+                vec![Item::new(t("dictionary.no_results"), t("dictionary.try_other"), Icon::Glyph(glyph::BOOK, Tint::Gray), Action::None)],
                 &mut items,
                 &mut rows,
             ),
             Dict::Done(Err(e)) => push_section(
-                "词典",
-                vec![Item::new(format!("查询失败：{e}"), "检查网络连接", Icon::Glyph(glyph::WARNING, Tint::Orange), Action::None)],
+                t("launcher.section.dictionary"),
+                vec![Item::new(tf("dictionary.failed", &[("error", e)]), t("dictionary.check_network"), Icon::Glyph(glyph::WARNING, Tint::Orange), Action::None)],
                 &mut items,
                 &mut rows,
             ),
             _ => {}
         }
         if let Some(web) = local.web.clone() {
-            push_section("网页", vec![web], &mut items, &mut rows);
+            push_section(t("launcher.section.web"), vec![web], &mut items, &mut rows);
         }
 
         // Results arrive in stages; if the user already moved the selection, keep it on the same item.
@@ -653,7 +654,7 @@ impl Kitje {
             .margin(egui::Margin::ZERO)
             .font(FontId::proportional(22.0))
             .text_color(p.text)
-            .hint_text(egui::RichText::new("搜索应用、文件、命令，或输入算式").color(p.dim).font(FontId::proportional(22.0)))
+            .hint_text(egui::RichText::new(t("launcher.hint")).color(p.dim).font(FontId::proportional(22.0)))
             .align(Align2::LEFT_CENTER)
             .desired_width(field.width())
             .min_size(field.size());
@@ -720,11 +721,11 @@ impl Kitje {
         let confirm = self.confirm.clone();
         for row in &self.rows {
             match *row {
-                Row::Header(title) => {
+                Row::Header(ref title) => {
                     list_painter.text(
                         pos2(left + 12.0, y + HEADER_H / 2.0 + 3.0),
                         Align2::LEFT_CENTER,
-                        title,
+                        title.as_str(),
                         FontId::proportional(12.0),
                         p.header,
                     );
@@ -809,7 +810,7 @@ impl Kitje {
                     let hint_w = if hint.is_empty() { 0.0 } else { keycap_width(&rp, &hint) + 12.0 };
                     let max_w = rect.right() - 12.0 - hint_w - text_left;
                     let subtitle = if confirming {
-                        format!("再按一次 Enter 确认{}，Esc 取消", item.title)
+                        tf("launcher.confirm", &[("title", &item.title)])
                     } else {
                         item.subtitle.clone()
                     };
@@ -852,10 +853,15 @@ impl Kitje {
         );
         if let Some(item) = self.items.get(self.selected) {
             let mut x = footer.right() - 12.0;
+            // Right to left; an action that would run into the "kitje" label is left out.
+            let limit = footer.left() + 80.0;
             for (label, keys) in footer_actions(item).into_iter().rev() {
+                let g = painter.layout_no_wrap(t(label), FontId::proportional(12.0), p.dim);
+                if x - keycap_width(&painter, keys) - 6.0 - g.size().x < limit {
+                    break;
+                }
                 let w = keycap(&painter, pos2(x, footer.center().y), keys, false, p);
                 x -= w + 6.0;
-                let g = painter.layout_no_wrap(label.to_string(), FontId::proportional(12.0), p.dim);
                 x -= g.size().x;
                 painter.galley(pos2(x, footer.center().y - g.size().y / 2.0), g, p.dim);
                 x -= 16.0;
@@ -875,34 +881,34 @@ impl Kitje {
 fn enter_hint(item: &Item, confirming: bool) -> String {
     match &item.action {
         Action::None => String::new(),
-        _ if confirming => "Enter 确认".into(),
-        _ => "Enter".into(),
+        _ if confirming => t("launcher.enter_confirm"),
+        _ => t("launcher.enter"),
     }
 }
 
-/// Footer hints: (what, keys), left to right.
+/// Footer hints: (text key of what, keys), left to right.
 fn footer_actions(item: &Item) -> Vec<(&'static str, &'static str)> {
     let mut out = Vec::new();
     match (&item.action, item.kind()) {
         (Action::Open(_), Some(Kind::App)) => {
-            out.push(("以管理员身份运行", "Ctrl+Shift+Enter"));
-            out.push(("打开", "Enter"));
+            out.push(("launcher.footer.run_as_admin", "Ctrl+Shift+Enter"));
+            out.push(("launcher.footer.open", "Enter"));
         }
         (Action::Open(_), Some(_)) => {
-            out.push(("复制路径", "Ctrl+Shift+C"));
-            out.push(("打开所在位置", "Ctrl+Enter"));
-            out.push(("打开", "Enter"));
+            out.push(("launcher.footer.copy_path", "Ctrl+Shift+C"));
+            out.push(("launcher.footer.reveal", "Ctrl+Enter"));
+            out.push(("launcher.footer.open", "Enter"));
         }
-        (Action::Open(u), None) if u.starts_with("http") => out.push(("在浏览器中打开", "Enter")),
-        (Action::Open(_), None) | (Action::Launch { .. }, _) => out.push(("打开", "Enter")),
-        (Action::Copy(_), _) => out.push(("复制", "Enter")),
+        (Action::Open(u), None) if u.starts_with("http") => out.push(("launcher.footer.open_in_browser", "Enter")),
+        (Action::Open(_), None) | (Action::Launch { .. }, _) => out.push(("launcher.footer.open", "Enter")),
+        (Action::Copy(_), _) => out.push(("launcher.footer.copy", "Enter")),
         (Action::Run(_), _) => {
-            out.push(("管理员", "Ctrl+Shift+Enter"));
-            out.push(("运行", "Enter"));
+            out.push(("launcher.footer.admin", "Ctrl+Shift+Enter"));
+            out.push(("launcher.footer.run", "Enter"));
         }
-        (Action::Switch(_), _) => out.push(("切换", "Enter")),
-        (Action::System(_), _) => out.push(("执行", "Enter")),
-        (Action::StartEverything, _) => out.push(("启动 Everything", "Enter")),
+        (Action::Switch(_), _) => out.push(("launcher.footer.switch", "Enter")),
+        (Action::System(_), _) => out.push(("launcher.footer.execute", "Enter")),
+        (Action::StartEverything, _) => out.push(("launcher.footer.start_everything", "Enter")),
         (Action::None, _) => {}
     }
     out

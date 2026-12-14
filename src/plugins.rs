@@ -4,6 +4,7 @@
 
 use crate::config::{Config, Engine};
 use crate::everything::Kind;
+use crate::i18n::{t, tf};
 use crate::matching::Needle;
 use crate::item::{Action, Icon, Item, SysCmd, Tint, glyph};
 use crate::winlist;
@@ -17,7 +18,7 @@ pub struct Local {
     /// Goes first, above everything else.
     pub top: Option<Item>,
     /// Extra sections, in order.
-    pub sections: Vec<(&'static str, Vec<Item>)>,
+    pub sections: Vec<(String, Vec<Item>)>,
     /// Look this up in the dictionary (online).
     pub dict_word: Option<String>,
     /// "Search the web for …", shown last.
@@ -41,12 +42,12 @@ pub fn local(query: &str, cfg: &Config) -> Local {
     if cfg.windows {
         if let Some(rest) = strip_prefix(q, &cfg.windows_prefix) {
             out.exclusive = true;
-            out.mode = Some("窗口".into());
+            out.mode = Some(t("windows.mode"));
             let items = windows_matching(&Needle::new(rest, cfg.pinyin), usize::MAX);
             if items.is_empty() {
-                out.top = Some(Item::new("没有匹配的窗口", "", Icon::Glyph(glyph::WINDOW, Tint::Purple), Action::None));
+                out.top = Some(Item::new(t("windows.none"), "", Icon::Glyph(glyph::WINDOW, Tint::Purple), Action::None));
             } else {
-                out.sections.push(("窗口", items));
+                out.sections.push((t("launcher.section.windows"), items));
             }
             return out;
         }
@@ -73,7 +74,7 @@ pub fn local(query: &str, cfg: &Config) -> Local {
     if out.top.is_none() {
         if let Some(url) = as_url(q) {
             out.top = Some(
-                Item::new(format!("打开 {url}"), "网址 · 在浏览器中打开", Icon::Glyph(glyph::LINK, Tint::Blue), Action::Open(url))
+                Item::new(tf("url.open", &[("url", &url)]), t("url.desc"), Icon::Glyph(glyph::LINK, Tint::Blue), Action::Open(url))
                     .score(i64::MAX / 2),
             );
         }
@@ -92,12 +93,12 @@ pub fn local(query: &str, cfg: &Config) -> Local {
         commands.sort_by(|a, b| b.score.cmp(&a.score));
         commands.truncate(4);
         if !commands.is_empty() {
-            out.sections.push(("命令与设置", commands));
+            out.sections.push((t("launcher.section.commands"), commands));
         }
         if cfg.windows {
             let wins = windows_matching(&needle, 3);
             if !wins.is_empty() {
-                out.sections.push(("窗口", wins));
+                out.sections.push((t("launcher.section.windows"), wins));
             }
         }
     }
@@ -138,8 +139,8 @@ fn best_score(needle: &Needle, names: &[&str]) -> i64 {
 
 fn web_item(engine: &Engine, q: &str) -> Item {
     Item::new(
-        format!("在 {} 中搜索 “{q}”", engine.name),
-        format!("网页搜索 · 输入 “{} 关键词” 直接用 {} 搜索", engine.keyword, engine.name),
+        tf("web.search", &[("engine", &engine.name), ("query", q)]),
+        tf("web.desc", &[("keyword", &engine.keyword), ("engine", &engine.name)]),
         Icon::Glyph(glyph::GLOBE, Tint::Blue),
         Action::Open(engine.url_for(q)),
     )
@@ -147,29 +148,29 @@ fn web_item(engine: &Engine, q: &str) -> Item {
 
 fn shell_mode(cmd: &str, cfg: &Config) -> Local {
     let shell = match cfg.shell.to_ascii_lowercase().as_str() {
-        "powershell" => "Windows PowerShell",
-        "pwsh" => "PowerShell 7",
-        _ => "命令提示符",
+        "powershell" => "Windows PowerShell".to_string(),
+        "pwsh" => "PowerShell 7".to_string(),
+        _ => t("shell.cmd"),
     };
     let top = if cmd.is_empty() {
-        Item::new("输入要运行的命令", format!("在{shell}中运行"), Icon::Glyph(glyph::TERMINAL, Tint::Gray), Action::None)
+        Item::new(t("shell.prompt"), tf("shell.runs_in", &[("shell", &shell)]), Icon::Glyph(glyph::TERMINAL, Tint::Gray), Action::None)
     } else {
         Item::new(
-            format!("运行 {cmd}"),
-            format!("在{shell}中运行 · Ctrl+Shift+Enter 以管理员身份运行"),
+            tf("shell.run", &[("command", cmd)]),
+            tf("shell.run_desc", &[("shell", &shell)]),
             Icon::Glyph(glyph::TERMINAL, Tint::Gray),
             Action::Run(cmd.to_string()),
         )
     };
-    Local { exclusive: true, mode: Some("命令行".into()), top: Some(top), ..Default::default() }
+    Local { exclusive: true, mode: Some(t("shell.mode")), top: Some(top), ..Default::default() }
 }
 
 fn dict_mode(word: &str) -> Local {
-    let mut out = Local { exclusive: true, mode: Some("词典".into()), ..Default::default() };
+    let mut out = Local { exclusive: true, mode: Some(t("dictionary.mode")), ..Default::default() };
     if word.is_empty() {
         out.top = Some(Item::new(
-            "输入要查的单词或中文",
-            "有道词典 · 英汉互查",
+            t("dictionary.prompt"),
+            t("dictionary.prompt_desc"),
             Icon::Glyph(glyph::BOOK, Tint::Green),
             Action::None,
         ));
@@ -177,8 +178,8 @@ fn dict_mode(word: &str) -> Local {
     }
     out.dict_word = Some(word.to_string());
     out.web = Some(Item::new(
-        format!("在有道词典中查看 “{word}”"),
-        "打开浏览器查看完整释义、例句和发音",
+        tf("dictionary.open_web", &[("word", word)]),
+        t("dictionary.open_web_desc"),
         Icon::Glyph(glyph::GLOBE, Tint::Green),
         Action::Open(crate::online::dict_web_url(word)),
     ));
@@ -204,7 +205,7 @@ fn windows_matching(needle: &Needle, max: usize) -> Vec<Item> {
                 Icon::Path(w.exe.clone(), Kind::File)
             };
             Some(
-                Item::new(w.title, format!("切换到窗口 · {program}"), icon, Action::Switch(w.hwnd))
+                Item::new(w.title, tf("windows.switch_to", &[("program", &program)]), icon, Action::Switch(w.hwnd))
                     .score(score + COMMAND_BONUS - 700),
             )
         })
@@ -389,6 +390,33 @@ mod tests {
         assert_eq!(strip_word_prefix("?apple", "?"), Some("apple"));
         assert_eq!(strip_prefix("> dir", ">"), Some(" dir"));
         assert_eq!(strip_prefix("dir", ""), None);
+    }
+
+    #[test]
+    fn launcher_text_follows_the_interface_language() {
+        let cfg = Config::default();
+        let has_han = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Nl] {
+            crate::i18n::set_test_language(lang);
+            for q in ["> ipconfig", ">", "d apple", "d ", "github.com", "g rust egui", "<", "report"] {
+                let l = local(q, &cfg);
+                let mut texts: Vec<String> = l.mode.iter().cloned().collect();
+                for it in l.top.iter().chain(l.web.iter()).chain(l.sections.iter().flat_map(|(_, s)| s.iter())) {
+                    texts.extend([it.subtitle.clone()]);
+                    if !matches!(it.action, Action::Switch(_)) {
+                        texts.push(it.title.clone()); // window titles are other programs' text
+                    }
+                }
+                texts.extend(l.sections.iter().map(|(title, _)| title.clone()));
+                for text in texts {
+                    assert!(!has_han(&text), "{lang:?} {q:?}: {text}");
+                }
+            }
+        }
+        crate::i18n::set_test_language(crate::i18n::Lang::Nl);
+        assert_eq!(local("> dir", &cfg).top.unwrap().title, "dir uitvoeren");
+        crate::i18n::set_test_language(crate::i18n::Lang::Zh);
+        assert_eq!(local("> dir", &cfg).top.unwrap().title, "运行 dir");
     }
 
     #[test]

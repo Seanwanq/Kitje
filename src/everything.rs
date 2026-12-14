@@ -222,9 +222,9 @@ fn query_inner(search: &str, sort: u32, max: u32) -> Result<Vec<Raw>, String> {
         if ffi::Everything_QueryW(1) == 0 {
             let err = ffi::Everything_GetLastError();
             return Err(if err == ERROR_IPC {
-                "Everything 没有运行，按 Enter 启动它".to_string()
+                crate::i18n::t("everything.not_running")
             } else {
-                format!("Everything 查询失败（错误 {err}）")
+                crate::i18n::tf("everything.query_failed", &[("code", &err.to_string())])
             });
         }
         let n = ffi::Everything_GetNumResults();

@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{LazyLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::i18n::{t, tf};
 use crate::net;
 
 pub enum Request {
@@ -70,7 +71,7 @@ fn lookup(word: &str) -> Result<Vec<DictEntry>, String> {
         crate::config::url_encode(word)
     );
     let body = net::get(&url, 3000)?;
-    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| "词典返回了无法识别的数据".to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| crate::i18n::t("dictionary.bad_data"))?;
     let entries = v["data"]["entries"].as_array().cloned().unwrap_or_default();
     Ok(entries
         .iter()
@@ -268,16 +269,19 @@ pub fn convert(q: &CurrencyQuery) -> Option<CurrencyAnswer> {
         rounded
     };
     let age_h = now().saturating_sub(rates.fetched) / 3600;
-    let when = if age_h == 0 { "刚刚更新".to_string() } else { format!("{age_h} 小时前的汇率") };
+    let when = if age_h == 0 { t("currency.just_now") } else { tf("currency.hours_ago", &[("hours", &age_h.to_string())]) };
     Some(CurrencyAnswer {
         value: format!("{} {}", group(&rounded), q.to),
         copy: rounded,
-        detail: format!(
-            "汇率换算 · {} {} {} → {} · {when}",
-            group(&trim_amount(q.amount)),
-            q.from,
-            currency_name(&q.from),
-            currency_name(&q.to)
+        detail: tf(
+            "currency.detail",
+            &[
+                ("amount", &group(&trim_amount(q.amount))),
+                ("from", &q.from),
+                ("from_name", currency_name(&q.from)),
+                ("to_name", currency_name(&q.to)),
+                ("when", &when),
+            ],
         ),
     })
 }
