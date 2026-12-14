@@ -12,7 +12,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::config::{self, Config};
 use crate::everything::{self, Hit, Kind, Request, Response};
-use crate::icons::Icons;
+use crate::icons::{self, Icons};
 use crate::ime::Composition;
 use crate::item::{Action, Icon, Item, SysCmd, Tint, glyph};
 use crate::online::{self, DictEntry};
@@ -768,11 +768,15 @@ impl Kitje {
                     };
 
                     // Icon.
-                    let icon_rect = Rect::from_center_size(pos2(rect.left() + 27.0, rect.center().y + dy), vec2(30.0, 30.0));
+                    let icon_center = pos2(rect.left() + 27.0, rect.center().y + dy);
+                    let icon_rect = Rect::from_center_size(icon_center, vec2(30.0, 30.0));
                     match &item.icon {
                         Icon::Path(path, kind) => {
-                            if let Some(tex) = self.icons.get(path, *kind) {
-                                rp.image(tex, icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                            // Exactly the physical pixels the texture has, on whole pixels.
+                            let ppp = ctx.pixels_per_point();
+                            if let Some(tex) = self.icons.get(path, *kind, icons::pixel_size(ppp)) {
+                                let r = icons::icon_rect(icon_center, ppp);
+                                rp.image(tex, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                             }
                         }
                         Icon::Glyph(ch, tint) => {

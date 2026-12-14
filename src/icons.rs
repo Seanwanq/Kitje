@@ -1,26 +1,43 @@
 //! Shell icons (the same ones Explorer shows), loaded on a background thread.
+//!
+//! Icons are asked for at exactly the size they are drawn in physical pixels, so the shell
+//! picks the frame made for small sizes and nothing is scaled on the GPU (issue #8).
 
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
+use eframe::egui::{self, ColorImage, Pos2, Rect, TextureHandle, TextureOptions, vec2};
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW,
     HBITMAP, HGDIOBJ, ReleaseDC,
 };
-use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
-    SHGetFileInfoW, SHGetImageList, SHIL_EXTRALARGE, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    IShellItemImageFactory, SHCreateItemFromIDList, SHCreateItemFromParsingName, SHSimpleIDListFromPath,
+    SIIGBF_ICONONLY,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 use windows::core::HSTRING;
 
 use crate::everything::Kind;
+
+/// Side of a result icon in logical points.
+pub const ICON_PT: f32 = 30.0;
+
+/// Side of a result icon in physical pixels at this display scale.
+pub fn pixel_size(pixels_per_point: f32) -> u32 {
+    (ICON_PT * pixels_per_point).round() as u32
+}
+
+/// Where to draw an icon centred near `center`: exactly `pixel_size` physical pixels square,
+/// starting on a physical pixel, so the texture maps 1:1 onto the screen.
+pub fn icon_rect(center: Pos2, pixels_per_point: f32) -> Rect {
+    let side = pixel_size(pixels_per_point) as f32 / pixels_per_point;
+    let min = center - vec2(side, side) / 2.0;
+    let snap = |v: f32| (v * pixels_per_point).round() / pixels_per_point;
+    Rect::from_min_size(Pos2::new(snap(min.x), snap(min.y)), vec2(side, side))
+}
 
 struct Job {
     key: String,
@@ -28,6 +45,8 @@ struct Job {
     /// Ask by file type only (fast, no disk access).
     generic: bool,
     folder: bool,
+    /// Side in physical pixels.
+    px: u32,
 }
 
 enum Slot {
@@ -40,6 +59,8 @@ pub struct Icons {
     tx: Sender<Job>,
     rx: Receiver<(String, Option<ColorImage>)>,
     cache: HashMap<String, Slot>,
+    /// The size the cache holds; a new display scale empties it.
+    px: u32,
 }
 
 impl Icons {
@@ -52,9 +73,8 @@ impl Icons {
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 }
-                let list: Option<IImageList> = unsafe { SHGetImageList(SHIL_EXTRALARGE as i32).ok() };
                 while let Ok(job) = job_rx.recv() {
-                    let img = list.as_ref().and_then(|l| load(l, &job));
+                    let img = load(&job);
                     if done_tx.send((job.key, img)).is_err() {
                         break;
                     }
@@ -62,12 +82,16 @@ impl Icons {
                 }
             })
             .expect("spawn icon thread");
-        Self { tx, rx, cache: HashMap::new() }
+        Self { tx, rx, cache: HashMap::new(), px: 0 }
     }
 
     /// Pick up icons the worker has finished.
     pub fn poll(&mut self, ctx: &egui::Context) {
         for (key, img) in self.rx.try_iter() {
+            // Finished after the display scale changed: not needed any more.
+            if !self.cache.contains_key(&key) {
+                continue;
+            }
             let slot = match img {
                 Some(img) => Slot::Ready(ctx.load_texture(&key, img, TextureOptions::LINEAR)),
                 None => Slot::Missing,
@@ -76,9 +100,13 @@ impl Icons {
         }
     }
 
-    /// The icon for a result, or None while it is still loading.
-    pub fn get(&mut self, path: &str, kind: Kind) -> Option<egui::TextureId> {
-        let (key, generic) = key_for(path, kind);
+    /// The icon for a result at `px` physical pixels, or None while it is still loading.
+    pub fn get(&mut self, path: &str, kind: Kind, px: u32) -> Option<egui::TextureId> {
+        if px != self.px {
+            self.cache.clear();
+            self.px = px;
+        }
+        let (key, generic) = key_for(path, kind, px);
         if let Some(slot) = self.cache.get(&key) {
             return match slot {
                 Slot::Ready(t) => Some(t.id()),
@@ -89,13 +117,7 @@ impl Icons {
             self.cache.retain(|_, s| matches!(s, Slot::Pending));
         }
         self.cache.insert(key.clone(), Slot::Pending);
-        let path = if generic && kind == Kind::File {
-            // Any name with the right extension gives the type's icon.
-            format!("x.{}", extension(path))
-        } else {
-            path.to_string()
-        };
-        let _ = self.tx.send(Job { key, path, generic, folder: kind == Kind::Folder });
+        let _ = self.tx.send(Job { key, path: path.to_string(), generic, folder: kind == Kind::Folder, px });
         None
     }
 }
@@ -105,48 +127,47 @@ fn extension(path: &str) -> String {
     name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default()
 }
 
-/// Executables, shortcuts and folders have their own icons; other files share their type's icon.
-fn key_for(path: &str, kind: Kind) -> (String, bool) {
+/// Cache key, and whether the icon is just the file type's. Executables, shortcuts and
+/// folders have their own icons; other files share their type's icon.
+fn key_for(path: &str, kind: Kind, px: u32) -> (String, bool) {
     let ext = extension(path);
     let own = matches!(kind, Kind::App | Kind::Folder)
         || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "appref-ms" | "msc" | "cpl" | "scr" | "dll");
-    if own { (path.to_lowercase(), false) } else { (format!("*.{ext}"), true) }
+    if own { (format!("{}@{px}", path.to_lowercase()), false) } else { (format!("*.{ext}@{px}"), true) }
 }
 
-fn load(list: &IImageList, job: &Job) -> Option<ColorImage> {
-    if job.path.starts_with("shell:") {
-        return load_shell_item(&job.path);
-    }
+/// A shell item to ask for the icon.
+fn shell_item(job: &Job) -> Option<IShellItemImageFactory> {
     unsafe {
-        let mut info = SHFILEINFOW::default();
-        let mut flags = SHGFI_SYSICONINDEX;
-        if job.generic {
-            flags |= SHGFI_USEFILEATTRIBUTES;
+        if job.path.starts_with("shell:") || job.folder {
+            // AppsFolder entries and folders: parse the name (a simple ID list carries no
+            // folder attribute, so a folder would get a file's icon).
+            return SHCreateItemFromParsingName(&HSTRING::from(job.path.as_str()), None).ok();
         }
-        let attrs = if job.folder { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
-        let path = HSTRING::from(job.path.as_str());
-        let r = SHGetFileInfoW(&path, attrs, Some(&mut info), size_of::<SHFILEINFOW>() as u32, flags);
-        if r == 0 {
+        // Files: a simple ID list built from the path, without touching the disk. For a
+        // file type any name with its extension will do, even one that doesn't exist.
+        let path = if job.generic { format!("C:\\x.{}", extension(&job.path)) } else { job.path.clone() };
+        let pidl = SHSimpleIDListFromPath(&HSTRING::from(path.as_str()));
+        if pidl.is_null() {
             return None;
         }
-        let icon = list.GetIcon(info.iIcon, ILD_TRANSPARENT.0).ok()?;
-        let img = icon_to_image(icon);
-        let _ = DestroyIcon(icon);
-        img
+        let item = SHCreateItemFromIDList(pidl).ok();
+        CoTaskMemFree(Some(pidl as *const c_void));
+        item
     }
 }
 
-/// Icon of an AppsFolder entry (Store apps have no file to ask about).
-fn load_shell_item(path: &str) -> Option<ColorImage> {
+fn load(job: &Job) -> Option<ColorImage> {
+    let factory = shell_item(job)?;
     unsafe {
-        let name = HSTRING::from(path);
-        let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&name, None).ok()?;
-        let hbm = factory.GetImage(SIZE { cx: 48, cy: 48 }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+        let n = job.px as i32;
+        // No SIIGBF_BIGGERSIZEOK: let the shell pick the frame for this size and scale it.
+        let hbm = factory.GetImage(SIZE { cx: n, cy: n }, SIIGBF_ICONONLY).ok()?;
         let pixels = bitmap_pixels(hbm);
         let _ = DeleteObject(HGDIOBJ(hbm.0));
-        // The shell hands out premultiplied alpha here.
         let (w, h, buf) = pixels?;
-        Some(ColorImage::from_rgba_premultiplied([w, h], &buf))
+        // Measured (issue #8): SIIGBF_ICONONLY gives straight alpha, not premultiplied.
+        Some(ColorImage::from_rgba_unmultiplied([w, h], &buf))
     }
 }
 
@@ -188,14 +209,83 @@ unsafe fn bitmap_pixels(hbm: HBITMAP) -> Option<(usize, usize, Vec<u8>)> {
     }
 }
 
-unsafe fn icon_to_image(icon: HICON) -> Option<ColorImage> {
-    unsafe {
-        let mut ii = ICONINFO::default();
-        GetIconInfo(icon, &mut ii).ok()?;
-        let result = bitmap_pixels(ii.hbmColor)
-            .map(|(w, h, buf)| ColorImage::from_rgba_unmultiplied([w, h], &buf));
-        let _ = DeleteObject(HGDIOBJ(ii.hbmColor.0));
-        let _ = DeleteObject(HGDIOBJ(ii.hbmMask.0));
-        result
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::pos2;
+
+    #[test]
+    fn asks_for_the_exact_physical_size() {
+        assert_eq!(pixel_size(1.0), 30);
+        assert_eq!(pixel_size(1.25), 38);
+        assert_eq!(pixel_size(1.5), 45);
+        assert_eq!(pixel_size(2.0), 60);
+    }
+
+    #[test]
+    fn icon_rect_covers_whole_physical_pixels() {
+        for ppp in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
+            for center in [pos2(35.0, 98.0), pos2(35.0, 98.2), pos2(35.3, 151.75)] {
+                let r = icon_rect(center, ppp);
+                let px = pixel_size(ppp) as f32;
+                assert!((r.width() * ppp - px).abs() < 1e-3, "width at {ppp}");
+                assert!((r.height() * ppp - px).abs() < 1e-3, "height at {ppp}");
+                for v in [r.min.x * ppp, r.min.y * ppp] {
+                    assert!((v - v.round()).abs() < 1e-3, "{v} not on a pixel at {ppp}");
+                }
+                // Snapping moves each edge by at most half a physical pixel.
+                assert!((r.center() - center).length() < 1.0 / ppp, "moved too far");
+            }
+        }
+    }
+
+    #[test]
+    fn cache_keys_depend_on_size() {
+        let a = key_for(r"C:\a\report.txt", Kind::File, 30);
+        let b = key_for(r"C:\b\notes.TXT", Kind::File, 30);
+        let c = key_for(r"C:\a\report.txt", Kind::File, 38);
+        assert_eq!(a, b, "plain files share their type's icon");
+        assert_ne!(a.0, c.0, "another size is another icon");
+        let exe = key_for(r"C:\x\cmd.exe", Kind::File, 30);
+        let other_exe = key_for(r"C:\y\git.exe", Kind::File, 30);
+        assert_ne!(exe.0, other_exe.0, "programs have their own icons");
+        assert!(!exe.1);
+    }
+
+    /// Loads real icons from the shell. Run by hand: `cargo test icons -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn loads_real_icons_at_the_requested_size() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let windir = std::env::var("WINDIR").unwrap();
+        let start_menu = format!(r"{}\Microsoft\Windows\Start Menu\Programs", std::env::var("ProgramData").unwrap());
+        let lnk = std::fs::read_dir(&start_menu)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path().to_string_lossy().to_string())
+            .find(|p| p.to_lowercase().ends_with(".lnk"))
+            .expect("a shortcut in the Start menu");
+        for (path, kind) in [
+            (format!(r"{windir}\System32\cmd.exe"), Kind::File),
+            ("x.txt".to_string(), Kind::File),
+            (windir.clone(), Kind::Folder),
+            (lnk, Kind::File),
+            ("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_string(), Kind::App),
+        ] {
+            let (_, generic) = key_for(&path, kind, 30);
+            let job = Job { key: String::new(), path: path.clone(), generic, folder: kind == Kind::Folder, px: 38 };
+            let t = std::time::Instant::now();
+            let img = load(&job).unwrap_or_else(|| panic!("no icon for {path}"));
+            println!("{path}: {:?} in {:.2} ms", img.resolution(), t.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(img.resolution(), [38, 38], "{path}");
+            assert!(img.pixels().iter().any(|p| p.a() > 0), "{path} is empty");
+            if path.ends_with(".lnk") {
+                // A simple ID list gives the shortcut the same icon as parsing its name.
+                let parsed = load(&Job { folder: true, ..job }).unwrap();
+                assert_eq!(img.as_raw(), parsed.as_raw(), "{path}");
+            }
+        }
     }
 }
