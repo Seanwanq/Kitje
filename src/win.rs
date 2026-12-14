@@ -193,23 +193,51 @@ pub fn autostart_enabled() -> bool {
     }
 }
 
-pub fn set_autostart(enable: bool) {
+/// The command line in the Run value, if there is one.
+pub fn autostart_value() -> Option<String> {
+    let flags = windows::Win32::System::Registry::RRF_RT_REG_SZ;
+    let mut size = 0u32;
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, w!("kitje"), flags, None, None, Some(&mut size)).ok().ok()?;
+        let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+        RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, w!("kitje"), flags, None, Some(buf.as_mut_ptr() as *mut c_void), Some(&mut size))
+            .ok()
+            .ok()?;
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
+}
+
+/// Write (Some) or delete (None) the Run value.
+fn set_run_value(value: Option<&str>) {
     unsafe {
         let mut key = HKEY::default();
         if RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, None, KEY_SET_VALUE | KEY_READ, &mut key).is_err() {
             return;
         }
-        if enable {
-            if let Ok(exe) = std::env::current_exe() {
-                let value = format!("\"{}\"", exe.display());
+        match value {
+            Some(value) => {
                 let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
                 let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
                 let _ = RegSetValueExW(key, w!("kitje"), None, REG_SZ, Some(bytes));
             }
-        } else {
-            let _ = RegDeleteValueW(key, w!("kitje"));
+            None => {
+                let _ = RegDeleteValueW(key, w!("kitje"));
+            }
         }
         let _ = RegCloseKey(key);
+    }
+}
+
+pub fn write_autostart(value: &str) {
+    set_run_value(Some(value));
+}
+
+pub fn set_autostart(enable: bool) {
+    if !enable {
+        set_run_value(None);
+    } else if let Ok(exe) = std::env::current_exe() {
+        set_run_value(Some(&crate::autostart::run_value(&exe.to_string_lossy())));
     }
 }
 

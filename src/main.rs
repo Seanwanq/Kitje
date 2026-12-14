@@ -3,6 +3,7 @@
 
 mod app;
 mod apps;
+mod autostart;
 mod calc;
 mod config;
 mod everything;
@@ -90,6 +91,7 @@ fn main() {
         return;
     }
 
+    autostart::fix_path();
     if !win::everything_running() {
         win::start_everything();
     }
