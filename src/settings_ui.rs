@@ -8,12 +8,15 @@ use eframe::egui::{
 };
 
 use crate::config::{self, Config, Engine};
-use crate::i18n::{Lang, t};
+use crate::i18n::{Lang, t, tf};
 use crate::item::glyph;
 use crate::style::{self, icon_font};
 use crate::{ipc, tray, win};
 
-pub const TITLE: &str = "kitje 设置";
+/// The window title, in the interface language.
+pub fn title() -> String {
+    t("settings.title")
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -27,13 +30,13 @@ enum Page {
 }
 
 const PAGES: &[(Page, char, &str)] = &[
-    (Page::General, glyph::SETTINGS, "通用"),
-    (Page::Language, glyph::LANGUAGE, "语言和区域"),
-    (Page::Appearance, glyph::PERSONALIZE, "外观"),
-    (Page::Plugins, glyph::APPS, "插件"),
-    (Page::Web, glyph::GLOBE, "网页搜索"),
-    (Page::Files, glyph::FOLDER, "文件搜索"),
-    (Page::About, glyph::INFO, "关于"),
+    (Page::General, glyph::SETTINGS, "settings.page.general"),
+    (Page::Language, glyph::LANGUAGE, "language.section"),
+    (Page::Appearance, glyph::PERSONALIZE, "settings.page.appearance"),
+    (Page::Plugins, glyph::APPS, "settings.page.plugins"),
+    (Page::Web, glyph::GLOBE, "settings.page.web"),
+    (Page::Files, glyph::FOLDER, "settings.page.files"),
+    (Page::About, glyph::INFO, "settings.page.about"),
 ];
 
 struct Colors {
@@ -162,13 +165,16 @@ impl Settings {
         match config::save(&cfg) {
             Ok(()) => {
                 let reloaded = ipc::send(ipc::Msg::Reload);
+                if cfg.language != self.saved.language {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title(title()));
+                }
                 self.saved = cfg;
                 self.status = Some((
-                    if reloaded { "已保存，立即生效".into() } else { "已保存（kitje 未运行，下次启动生效）".into() },
+                    if reloaded { t("settings.saved") } else { t("settings.saved_not_running") },
                     Instant::now(),
                 ));
             }
-            Err(e) => self.status = Some((format!("保存失败：{e}"), Instant::now())),
+            Err(e) => self.status = Some((tf("settings.save_failed", &[("error", &e.to_string())]), Instant::now())),
         }
         let dark = style::is_dark(&self.cfg);
         if dark != self.dark {
@@ -201,7 +207,7 @@ impl Settings {
                 ui.painter().rect_filled(rect, CornerRadius::same(6), c.nav_sel.gamma_multiply(0.5));
             }
             ui.painter().text(pos2(rect.left() + 22.0, rect.center().y), Align2::CENTER_CENTER, *g, icon_font(15.0), c.text);
-            ui.painter().text(pos2(rect.left() + 42.0, rect.center().y), Align2::LEFT_CENTER, *label, FontId::proportional(14.0), c.text);
+            ui.painter().text(pos2(rect.left() + 42.0, rect.center().y), Align2::LEFT_CENTER, t(label), FontId::proportional(14.0), c.text);
             if resp.clicked() {
                 self.page = *page;
                 self.recording = false;
@@ -211,7 +217,7 @@ impl Settings {
     }
 
     fn content(&mut self, ui: &mut Ui) {
-        let title = PAGES.iter().find(|(p, ..)| *p == self.page).map(|(_, _, l)| *l).unwrap_or("");
+        let title = PAGES.iter().find(|(p, ..)| *p == self.page).map(|(_, _, key)| t(key)).unwrap_or_default();
         ui.add_space(20.0);
         ui.label(RichText::new(title).size(26.0).strong().color(self.colors.text));
         ui.add_space(10.0);
@@ -235,26 +241,26 @@ impl Settings {
     fn page_general(&mut self, ui: &mut Ui) {
         let c = Colors::new(self.dark);
         card(ui, &c, |ui| {
-            row(ui, &c, "快捷键", "打开和关闭 kitje 的全局快捷键", |ui| self.hotkey_control(ui));
+            row(ui, &c, &t("settings.general.hotkey"), &t("settings.general.hotkey_desc"), |ui| self.hotkey_control(ui));
             if let Some(e) = &self.hotkey_error {
                 ui.label(RichText::new(e).color(Color32::from_rgb(230, 80, 70)).size(12.5));
             }
         });
         card(ui, &c, |ui| {
-            row(ui, &c, "开机时启动", "登录 Windows 后在托盘中待命", |ui| {
+            row(ui, &c, &t("settings.general.autostart"), &t("settings.general.autostart_desc"), |ui| {
                 if toggle(ui, &mut self.autostart).changed() {
                     win::set_autostart(self.autostart);
                     ipc::send(ipc::Msg::Reload);
                 }
             });
             separator(ui, &c);
-            row(ui, &c, "失去焦点时隐藏", "点到别的窗口时自动收起", |ui| {
+            row(ui, &c, &t("settings.general.hide_on_blur"), &t("settings.general.hide_on_blur_desc"), |ui| {
                 if toggle(ui, &mut self.cfg.hide_on_blur).changed() {
                     self.mark_changed();
                 }
             });
             separator(ui, &c);
-            row(ui, &c, "拼音匹配", "用全拼或首字母找应用、窗口和命令，例如 wx 找到微信", |ui| {
+            row(ui, &c, &t("settings.general.pinyin"), &t("settings.general.pinyin_desc"), |ui| {
                 if toggle(ui, &mut self.cfg.pinyin).changed() {
                     self.mark_changed();
                 }
@@ -302,17 +308,17 @@ impl Settings {
                         self.recording = false;
                         self.mark_changed();
                     } else {
-                        self.hotkey_error = Some("需要至少一个修饰键（Ctrl、Alt 或 Win），或者 F1–F24".into());
+                        self.hotkey_error = Some(t("settings.general.hotkey_needs_modifier"));
                     }
                 }
             }
-            let resp = ui.add(egui::Button::new(RichText::new("请按下新的快捷键…  Esc 取消").color(self.colors.accent)));
+            let resp = ui.add(egui::Button::new(RichText::new(t("settings.general.hotkey_recording")).color(self.colors.accent)));
             if resp.clicked_elsewhere() {
                 self.recording = false;
             }
             ui.ctx().request_repaint();
         } else {
-            let resp = ui.add(egui::Button::new("更改"));
+            let resp = ui.add(egui::Button::new(t("settings.general.hotkey_change")));
             if resp.clicked() {
                 self.recording = true;
                 self.hotkey_error = None;
@@ -331,8 +337,8 @@ impl Settings {
         let c = Colors::new(self.dark);
         let mut changed = false;
         card(ui, &c, |ui| {
-            row(ui, &c, "主题", "深色、浅色，或跟随 Windows", |ui| {
-                for (v, label) in [("light", "浅色"), ("dark", "深色"), ("auto", "跟随系统")] {
+            row(ui, &c, &t("settings.appearance.theme"), &t("settings.appearance.theme_desc"), |ui| {
+                for (v, label) in [("light", t("settings.appearance.light")), ("dark", t("settings.appearance.dark")), ("auto", t("settings.appearance.follow_system"))] {
                     if ui.selectable_label(self.cfg.theme == v, label).clicked() && self.cfg.theme != v {
                         self.cfg.theme = v.into();
                         changed = true;
@@ -340,20 +346,20 @@ impl Settings {
                 }
             });
             separator(ui, &c);
-            row(ui, &c, "动画", "窗口淡入、高度变化、选中项滑动", |ui| {
+            row(ui, &c, &t("settings.appearance.animations"), &t("settings.appearance.animations_desc"), |ui| {
                 changed |= toggle(ui, &mut self.cfg.animations).changed();
             });
         });
         card(ui, &c, |ui| {
-            row(ui, &c, "窗口宽度", "搜索框的宽度（像素）", |ui| {
+            row(ui, &c, &t("settings.appearance.width"), &t("settings.appearance.width_desc"), |ui| {
                 changed |= ui.add(egui::Slider::new(&mut self.cfg.width, 480.0..=1200.0).step_by(10.0).integer()).changed();
             });
             separator(ui, &c);
-            row(ui, &c, "最多显示结果", "列表最多几行（不含分组标题）", |ui| {
+            row(ui, &c, &t("settings.appearance.max_results"), &t("settings.appearance.max_results_desc"), |ui| {
                 changed |= ui.add(egui::Slider::new(&mut self.cfg.max_results, 3..=20)).changed();
             });
             separator(ui, &c);
-            row(ui, &c, "最多显示应用", "其中最多几行是应用", |ui| {
+            row(ui, &c, &t("settings.appearance.max_apps"), &t("settings.appearance.max_apps_desc"), |ui| {
                 changed |= ui.add(egui::Slider::new(&mut self.cfg.max_apps, 0..=10)).changed();
             });
         });
@@ -366,27 +372,27 @@ impl Settings {
         let c = Colors::new(self.dark);
         let mut changed = false;
         card(ui, &c, |ui| {
-            changed |= plugin_head(ui, &c, glyph::CALC, [255, 149, 0], "计算器与单位换算", "直接输入算式：2^10、sqrt(2)*3、sin(30°)、10 km to mi、255 to hex、100 f to c", None);
+            changed |= plugin_head(ui, &c, glyph::CALC, [255, 149, 0], &t("settings.plugins.calc"), &t("settings.plugins.calc_desc"), None);
         });
         card(ui, &c, |ui| {
-            changed |= plugin_head(ui, &c, glyph::MONEY, [48, 176, 82], "汇率换算", "100 usd to cny、50 欧元换人民币、$20。汇率每 12 小时从 open.er-api.com 下载一次，不发送搜索内容", Some(&mut self.cfg.currency));
+            changed |= plugin_head(ui, &c, glyph::MONEY, [48, 176, 82], &t("settings.plugins.currency"), &t("settings.plugins.currency_desc"), Some(&mut self.cfg.currency));
         });
         card(ui, &c, |ui| {
-            changed |= plugin_head(ui, &c, glyph::POWER, [255, 69, 58], "系统命令", "锁屏、睡眠、休眠、关机、重启、注销、清空回收站。关机类命令需要按两次 Enter 确认", Some(&mut self.cfg.system_commands));
+            changed |= plugin_head(ui, &c, glyph::POWER, [255, 69, 58], &t("settings.plugins.system"), &t("settings.plugins.system_desc"), Some(&mut self.cfg.system_commands));
         });
         card(ui, &c, |ui| {
-            changed |= plugin_head(ui, &c, glyph::SETTINGS, [120, 120, 128], "Windows 设置与系统工具", "蓝牙、显示、WLAN、默认应用、环境变量、设备管理器、注册表……", Some(&mut self.cfg.settings_pages));
+            changed |= plugin_head(ui, &c, glyph::SETTINGS, [120, 120, 128], &t("settings.plugins.settings_pages"), &t("settings.plugins.settings_pages_desc"), Some(&mut self.cfg.settings_pages));
         });
         card(ui, &c, |ui| {
-            changed |= plugin_head(ui, &c, glyph::WINDOW, [175, 82, 222], "窗口切换", "搜索时列出匹配的已打开窗口；输入前缀列出全部窗口", Some(&mut self.cfg.windows));
+            changed |= plugin_head(ui, &c, glyph::WINDOW, [175, 82, 222], &t("settings.plugins.windows"), &t("settings.plugins.windows_desc"), Some(&mut self.cfg.windows));
             separator(ui, &c);
-            row(ui, &c, "前缀", "例如 “<” 或 “<chrome”", |ui| changed |= prefix_edit(ui, &mut self.cfg.windows_prefix));
+            row(ui, &c, &t("settings.prefix"), &t("settings.plugins.windows_prefix_desc"), |ui| changed |= prefix_edit(ui, &mut self.cfg.windows_prefix));
         });
         card(ui, &c, |ui| {
-            changed |= plugin_head(ui, &c, glyph::TERMINAL, [90, 90, 98], "命令行", "前缀后输入命令，Enter 在新控制台运行，Ctrl+Shift+Enter 以管理员身份运行", None);
-            row(ui, &c, "前缀", "例如 “> ipconfig”", |ui| changed |= prefix_edit(ui, &mut self.cfg.shell_prefix));
+            changed |= plugin_head(ui, &c, glyph::TERMINAL, [90, 90, 98], &t("settings.plugins.shell"), &t("settings.plugins.shell_desc"), None);
+            row(ui, &c, &t("settings.prefix"), &t("settings.plugins.shell_prefix_desc"), |ui| changed |= prefix_edit(ui, &mut self.cfg.shell_prefix));
             separator(ui, &c);
-            row(ui, &c, "使用的 Shell", "", |ui| {
+            row(ui, &c, &t("settings.plugins.shell_program"), "", |ui| {
                 for (v, label) in [("pwsh", "PowerShell 7"), ("powershell", "PowerShell"), ("cmd", "cmd")] {
                     if ui.selectable_label(self.cfg.shell == v, label).clicked() && self.cfg.shell != v {
                         self.cfg.shell = v.into();
@@ -396,9 +402,9 @@ impl Settings {
             });
         });
         card(ui, &c, |ui| {
-            changed |= plugin_head(ui, &c, glyph::BOOK, [48, 176, 82], "词典", "前缀 + 空格 + 单词或中文，英汉互查（有道）。只有前缀后的文字会发送出去", Some(&mut self.cfg.dictionary));
+            changed |= plugin_head(ui, &c, glyph::BOOK, [48, 176, 82], &t("settings.plugins.dictionary"), &t("settings.plugins.dictionary_desc"), Some(&mut self.cfg.dictionary));
             separator(ui, &c);
-            row(ui, &c, "前缀", "例如 “d apple”、“d 苹果”", |ui| changed |= prefix_edit(ui, &mut self.cfg.dictionary_prefix));
+            row(ui, &c, &t("settings.prefix"), &t("settings.plugins.dictionary_prefix_desc"), |ui| changed |= prefix_edit(ui, &mut self.cfg.dictionary_prefix));
         });
         if changed {
             self.mark_changed();
@@ -409,11 +415,11 @@ impl Settings {
         let c = Colors::new(self.dark);
         let mut changed = false;
         card(ui, &c, |ui| {
-            row(ui, &c, "在结果末尾提供网页搜索", "用默认搜索引擎搜索输入的内容", |ui| {
+            row(ui, &c, &t("settings.web.fallback"), &t("settings.web.fallback_desc"), |ui| {
                 changed |= toggle(ui, &mut self.cfg.web_fallback).changed();
             });
             separator(ui, &c);
-            row(ui, &c, "默认搜索引擎", "", |ui| {
+            row(ui, &c, &t("settings.web.default_engine"), "", |ui| {
                 let current = self
                     .cfg
                     .engines
@@ -429,14 +435,14 @@ impl Settings {
             });
         });
         ui.add_space(4.0);
-        ui.label(RichText::new("输入 “关键词 + 空格 + 内容” 直接用对应的引擎搜索，例如 “gh egui”。网址里的 {q} 会换成搜索内容。").color(c.dim).size(12.5));
+        ui.label(RichText::new(t("settings.web.help")).color(c.dim).size(12.5));
         ui.add_space(4.0);
         card(ui, &c, |ui| {
             let mut remove = None;
             ui.horizontal(|ui| {
-                ui.add_sized([70.0, 18.0], egui::Label::new(RichText::new("关键词").color(c.dim).size(12.5)));
-                ui.add_sized([120.0, 18.0], egui::Label::new(RichText::new("名称").color(c.dim).size(12.5)));
-                ui.label(RichText::new("网址").color(c.dim).size(12.5));
+                ui.add_sized([70.0, 18.0], egui::Label::new(RichText::new(t("settings.web.keyword")).color(c.dim).size(12.5)));
+                ui.add_sized([120.0, 18.0], egui::Label::new(RichText::new(t("settings.web.name")).color(c.dim).size(12.5)));
+                ui.label(RichText::new(t("settings.web.url")).color(c.dim).size(12.5));
             });
             for (i, e) in self.cfg.engines.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -444,7 +450,7 @@ impl Settings {
                     changed |= ui.add_sized([120.0, 28.0], egui::TextEdit::singleline(&mut e.name)).changed();
                     let w = ui.available_width() - 40.0;
                     changed |= ui.add_sized([w, 28.0], egui::TextEdit::singleline(&mut e.url)).changed();
-                    if ui.add(egui::Button::new(RichText::new(glyph::DELETE.to_string()).font(icon_font(13.0))).frame(false)).on_hover_text("删除").clicked() {
+                    if ui.add(egui::Button::new(RichText::new(glyph::DELETE.to_string()).font(icon_font(13.0))).frame(false)).on_hover_text(t("settings.web.delete")).clicked() {
                         remove = Some(i);
                     }
                 });
@@ -454,11 +460,11 @@ impl Settings {
                 changed = true;
             }
             ui.horizontal(|ui| {
-                if ui.button("添加搜索引擎").clicked() {
-                    self.cfg.engines.push(Engine { keyword: "".into(), name: "新引擎".into(), url: "https://example.com/search?q={q}".into() });
+                if ui.button(t("settings.web.add")).clicked() {
+                    self.cfg.engines.push(Engine { keyword: "".into(), name: t("settings.web.new_engine"), url: "https://example.com/search?q={q}".into() });
                     changed = true;
                 }
-                if ui.button("恢复默认").clicked() {
+                if ui.button(t("settings.reset")).clicked() {
                     self.cfg.engines = config::default_engines();
                     self.cfg.default_engine = "g".into();
                     changed = true;
@@ -478,18 +484,18 @@ impl Settings {
                 ui,
                 &c,
                 "Everything",
-                if running { "正在运行，文件搜索可用" } else { "没有运行：kitje 需要 Everything 来搜索文件" },
+                &t(if running { "settings.files.running" } else { "settings.files.not_running" }),
                 |ui| {
                     if running {
-                        ui.label(RichText::new("● 运行中").color(Color32::from_rgb(48, 176, 82)));
-                    } else if ui.button("启动 Everything").clicked() && !win::start_everything() {
+                        ui.label(RichText::new(t("settings.files.running_badge")).color(Color32::from_rgb(48, 176, 82)));
+                    } else if ui.button(t("settings.files.start")).clicked() && !win::start_everything() {
                         win::open("https://www.voidtools.com/");
                     }
                 },
             );
         });
         ui.add_space(4.0);
-        ui.label(RichText::new("排除的路径：包含这些片段的文件不会出现在结果里，每行一个。").color(c.dim).size(12.5));
+        ui.label(RichText::new(t("settings.files.excludes_help")).color(c.dim).size(12.5));
         card(ui, &c, |ui| {
             let resp = ui.add(
                 egui::TextEdit::multiline(&mut self.exclude_text)
@@ -501,7 +507,7 @@ impl Settings {
                 self.mark_changed();
             }
             ui.horizontal(|ui| {
-                if ui.button("恢复默认").clicked() {
+                if ui.button(t("settings.reset")).clicked() {
                     self.exclude_text = config::DEFAULT_EXCLUDES.join("\n");
                     self.mark_changed();
                 }
@@ -512,43 +518,43 @@ impl Settings {
     fn page_about(&mut self, ui: &mut Ui) {
         let c = Colors::new(self.dark);
         card(ui, &c, |ui| {
-            row(ui, &c, &format!("kitje {}", env!("CARGO_PKG_VERSION")), "小巧的 Spotlight 式启动器，用 Everything 搜索文件", |ui| {
-                if ui.button("打开设置文件夹").clicked() {
+            row(ui, &c, &format!("kitje {}", env!("CARGO_PKG_VERSION")), &t("settings.about.tagline"), |ui| {
+                if ui.button(t("settings.about.open_folder")).clicked() {
                     win::open(&config::dir().to_string_lossy());
                 }
             });
         });
         ui.add_space(4.0);
-        ui.label(RichText::new("快捷键").size(15.0).strong().color(c.text));
+        ui.label(RichText::new(t("settings.about.keys")).size(15.0).strong().color(c.text));
         card(ui, &c, |ui| {
             let keys: &[(&str, &str)] = &[
-                ("Enter", "打开 / 运行 / 复制结果"),
-                ("Ctrl+Enter", "在资源管理器中显示"),
-                ("Ctrl+Shift+Enter", "以管理员身份运行"),
-                ("Ctrl+Shift+C", "复制路径"),
-                ("↑ ↓ / Tab", "选择"),
-                ("Esc", "清空输入，再按一次收起"),
+                ("Enter", "settings.about.key_enter"),
+                ("Ctrl+Enter", "settings.about.key_reveal"),
+                ("Ctrl+Shift+Enter", "settings.about.key_admin"),
+                ("Ctrl+Shift+C", "settings.about.key_copy_path"),
+                ("↑ ↓ / Tab", "settings.about.key_select"),
+                ("Esc", "settings.about.key_esc"),
             ];
             for (i, (k, what)) in keys.iter().enumerate() {
                 if i > 0 {
                     separator(ui, &c);
                 }
                 ui.horizontal(|ui| {
-                    ui.add_sized([160.0, 24.0], egui::Label::new(RichText::new(*what).color(c.text)));
+                    ui.add_sized([220.0, 24.0], egui::Label::new(RichText::new(t(what)).color(c.text)));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| keycap(ui, &c, k));
                 });
             }
         });
         ui.add_space(4.0);
-        ui.label(RichText::new("小技巧").size(15.0).strong().color(c.text));
+        ui.label(RichText::new(t("settings.about.tips")).size(15.0).strong().color(c.text));
         card(ui, &c, |ui| {
             for tip in [
-                "github.com 这类网址直接回车打开",
-                "“gh 关键词” 在 GitHub 搜索，“bd 关键词” 在百度搜索，关键词可在“网页搜索”里改",
-                "“< 关键词” 切换窗口，“> 命令” 运行命令行，“d 单词” 查词典",
-                "常打开的文件和应用会越排越靠前",
+                "settings.about.tip_url",
+                "settings.about.tip_engines",
+                "settings.about.tip_prefixes",
+                "settings.about.tip_ranking",
             ] {
-                ui.label(RichText::new(format!("•  {tip}")).color(c.text));
+                ui.label(RichText::new(format!("•  {}", t(tip))).color(c.text));
             }
         });
     }
@@ -739,12 +745,12 @@ fn hotkey_text(key: Key, mods: egui::Modifiers) -> Option<String> {
 /// `kitje --settings`
 pub fn run() {
     if !win::acquire_mutex("settings") {
-        win::focus_window_titled(TITLE);
+        win::focus_window_titled(&title());
         return;
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(TITLE)
+            .with_title(title())
             .with_app_id("kitje-settings")
             .with_inner_size([860.0, 620.0])
             .with_min_inner_size([680.0, 460.0]),
@@ -752,5 +758,5 @@ pub fn run() {
         centered: true,
         ..Default::default()
     };
-    let _ = eframe::run_native(TITLE, options, Box::new(|cc| Ok(Box::new(Settings::new(cc)))));
+    let _ = eframe::run_native("kitje-settings", options, Box::new(|cc| Ok(Box::new(Settings::new(cc)))));
 }
