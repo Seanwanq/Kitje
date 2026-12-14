@@ -17,6 +17,7 @@ mod ipc;
 mod item;
 mod matching;
 mod net;
+mod notify;
 mod online;
 mod plugins;
 mod settings_ui;
@@ -80,7 +81,8 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--settings") {
-        settings_ui::run();
+        let row = args.iter().position(|a| a == "--row").and_then(|i| args.get(i + 1)).cloned();
+        settings_ui::run(row);
         return;
     }
 

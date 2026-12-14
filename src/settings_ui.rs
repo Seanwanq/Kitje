@@ -94,7 +94,8 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    /// `row` names a row to open at: "hotkey" opens the hotkey, ready for a new one.
+    pub fn new(cc: &eframe::CreationContext<'_>, row: Option<&str>) -> Self {
         style::install_fonts(&cc.egui_ctx);
         let cfg = config::reload();
         let dark = style::is_dark(&cfg);
@@ -106,7 +107,7 @@ impl Settings {
             page: Page::General,
             colors: Colors::new(dark),
             dark,
-            recording: false,
+            recording: row == Some("hotkey"),
             hotkey_error: None,
             autostart: win::autostart_enabled(),
             status: None,
@@ -766,7 +767,7 @@ fn hotkey_text(key: Key, mods: egui::Modifiers) -> Option<String> {
 }
 
 /// `kitje --settings`
-pub fn run() {
+pub fn run(row: Option<String>) {
     if !win::acquire_mutex("settings") {
         win::focus_window_titled(&title());
         return;
@@ -781,5 +782,5 @@ pub fn run() {
         centered: true,
         ..Default::default()
     };
-    let _ = eframe::run_native("kitje-settings", options, Box::new(|cc| Ok(Box::new(Settings::new(cc)))));
+    let _ = eframe::run_native("kitje-settings", options, Box::new(move |cc| Ok(Box::new(Settings::new(cc, row.as_deref())))));
 }

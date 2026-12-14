@@ -9,6 +9,7 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuIt
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::i18n::{t, tf};
+use crate::notify::{self, OnClick};
 use crate::{config, win};
 
 thread_local! {
@@ -38,7 +39,7 @@ pub fn register_hotkey() {
             match GlobalHotKeyManager::new() {
                 Ok(m) => *slot = Some((m, None)),
                 Err(e) => {
-                    win::message_box(&format!("Could not set up global shortcuts: {e}"));
+                    notify::show(&t("notify.hotkey_setup_failed"), &e.to_string(), OnClick::Settings { row: Some("hotkey".into()) });
                     return;
                 }
             }
@@ -48,15 +49,12 @@ pub fn register_hotkey() {
             let _ = manager.unregister(old);
         }
         let Some(hotkey) = parse_hotkey(&wanted) else {
-            win::message_box(&format!("\"{wanted}\" is not a shortcut kitje understands.\nExample: Alt+Space"));
+            notify::show(&tf("notify.hotkey_invalid", &[("hotkey", &wanted)]), &t("notify.hotkey_invalid_body"), OnClick::Settings { row: Some("hotkey".into()) });
             return;
         };
         match manager.register(hotkey) {
             Ok(()) => *current = Some(hotkey),
-            Err(e) => win::message_box(&format!(
-                "无法注册快捷键 {wanted}：{e}\n\n可能被别的程序（比如 PowerToys Run）占用了。\
-                 请在托盘菜单 → 设置 里换一个快捷键。"
-            )),
+            Err(_) => notify::show(&tf("notify.hotkey_taken", &[("hotkey", &wanted)]), &t("notify.hotkey_taken_body"), OnClick::Settings { row: Some("hotkey".into()) }),
         }
     });
 

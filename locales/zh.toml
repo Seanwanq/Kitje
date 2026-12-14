@@ -216,3 +216,10 @@ kitje = "kitje"
 kitje_settings_desc = "快捷键、主题、插件和搜索引擎"
 settings_page = "Windows 设置"
 system_tool = "系统工具"
+
+[notify]
+hotkey_taken = "快捷键 {hotkey} 被占用了"
+hotkey_taken_body = "可能是别的程序（比如 PowerToys Run）在用它。点这里换一个快捷键。"
+hotkey_invalid = "“{hotkey}” 不是 kitje 认识的快捷键"
+hotkey_invalid_body = "点这里重新设置，例如 Alt+Space。"
+hotkey_setup_failed = "无法设置全局快捷键"

@@ -217,3 +217,10 @@ kitje = "kitje"
 kitje_settings_desc = "Sneltoets, thema, plug-ins en zoekmachines"
 settings_page = "Windows-instellingen"
 system_tool = "Systeemhulpprogramma"
+
+[notify]
+hotkey_taken = "De sneltoets {hotkey} is al in gebruik"
+hotkey_taken_body = "Misschien gebruikt een ander programma, zoals PowerToys Run, hem. Klik hier om een andere te kiezen."
+hotkey_invalid = "‘{hotkey}’ is geen sneltoets die kitje begrijpt"
+hotkey_invalid_body = "Klik hier om er een in te stellen, bijvoorbeeld Alt+Space."
+hotkey_setup_failed = "Kan geen algemene sneltoetsen instellen"

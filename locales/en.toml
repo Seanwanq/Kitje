@@ -216,3 +216,10 @@ kitje = "kitje"
 kitje_settings_desc = "Hotkey, theme, plugins and search engines"
 settings_page = "Windows Settings"
 system_tool = "System tool"
+
+[notify]
+hotkey_taken = "The shortcut {hotkey} is taken"
+hotkey_taken_body = "Another program, such as PowerToys Run, may be using it. Click here to pick another one."
+hotkey_invalid = "“{hotkey}” is not a shortcut kitje understands"
+hotkey_invalid_body = "Click here to set one, for example Alt+Space."
+hotkey_setup_failed = "Could not set up global shortcuts"
