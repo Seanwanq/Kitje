@@ -13,6 +13,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use crate::config::{self, Config};
 use crate::everything::{self, Hit, Kind, Request, Response};
 use crate::icons::Icons;
+use crate::ime::Composition;
 use crate::item::{Action, Icon, Item, SysCmd, Tint, glyph};
 use crate::online::{self, DictEntry};
 use crate::plugins::{self, Local};
@@ -128,6 +129,8 @@ pub struct Kitje {
     dark: bool,
     blur: bool,
     was_focused: bool,
+    /// Pinyin being typed: the window height waits for it (see `ime`).
+    composition: Composition,
     started: bool,
     startup_frames: u8,
     sent_at: Instant,
@@ -188,6 +191,7 @@ impl Kitje {
             dark,
             blur,
             was_focused: false,
+            composition: Composition::default(),
             started: false,
             startup_frames: 0,
             sent_at: Instant::now(),
@@ -210,6 +214,7 @@ impl Kitje {
         self.palette = Palette::new(self.dark, self.blur);
         crate::apps::refresh_if_stale();
         self.was_focused = false;
+        self.composition.reset();
         self.selected = 0;
         self.confirm = None;
         self.shown_at = Instant::now();
@@ -970,6 +975,8 @@ impl eframe::App for Kitje {
             return;
         }
 
+        ctx.input(|i| self.composition.observe(&i.events));
+
         let frame_start = Instant::now();
         self.icons.poll(&ctx);
         self.receive();
@@ -979,8 +986,15 @@ impl eframe::App for Kitje {
         self.receive();
         crate::trace(&format!("frame {:.1} ms", frame_start.elapsed().as_secs_f64() * 1000.0));
 
-        // Grow and shrink smoothly towards the height the list needs.
-        let target = self.desired_height();
+        // Grow and shrink smoothly towards the height the list needs. While the IME is
+        // composing the size stays put (workaround for egui#9308, see `ime`); the list is
+        // clipped above the footer until the text is committed. Without animations the size
+        // changes in one step, which never triggers the bug.
+        let target = if self.cfg.animations && self.composition.is_composing() {
+            self.height
+        } else {
+            self.desired_height()
+        };
         let dt = self.last_frame.elapsed().as_secs_f32().min(0.05);
         self.last_frame = Instant::now();
         let next = if self.cfg.animations && (target - self.height).abs() > 1.0 {

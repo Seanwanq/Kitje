@@ -8,6 +8,7 @@ mod config;
 mod everything;
 mod history;
 mod icons;
+mod ime;
 mod ipc;
 mod item;
 mod net;
