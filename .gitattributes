@@ -1,0 +1,3 @@
+# Vendored third-party sources stay byte-for-byte as their authors shipped them.
+vendor/** -text
+
