@@ -1,0 +1,28 @@
+# Throwaway benchmark for research/pinyin.md (issue #5). Not part of kitje.
+[package]
+name = "pinyin-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+# Exactly one of these (or none, for the baseline) per build.
+use-pinyin = ["dep:pinyin"]
+use-ib = ["dep:ib-matcher"]
+use-lumen = ["dep:lumenkit-match"]
+use-pinyinpro = ["dep:pinyin_pro"]
+
+[dependencies]
+pinyin = { version = "0.11", optional = true, default-features = false, features = ["plain", "heteronym"] }
+ib-matcher = { version = "0.4.5", optional = true, default-features = false, features = ["std", "pinyin", "perf"] }
+lumenkit-match = { version = "0.1", optional = true }
+pinyin_pro = { version = "3.29.4", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
