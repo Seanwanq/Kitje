@@ -74,6 +74,7 @@ kitje collects no usage data. Your usage history stays on your PC. It only goes 
   - `kitje.exe --dict apple` prints a dictionary lookup.
   - `KITJE_TRACE=1` writes timings to `%TEMP%\kitje-trace.log`.
   - `KITJE_HOME=<folder>` uses another settings folder and runs as a separate instance, which is handy for testing next to your normal kitje.
+  - `KITJE_RENDERER=glow` draws the launcher with OpenGL instead of Direct3D 11. kitje also falls back to it by itself when Direct3D 11 is not available.
 
 ## Build
 

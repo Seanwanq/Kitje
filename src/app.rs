@@ -159,12 +159,19 @@ pub struct Kitje {
 }
 
 impl Kitje {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let ctx = cc.egui_ctx.clone();
-        if let Ok(handle) = cc.window_handle() {
-            if let RawWindowHandle::Win32(h) = handle.as_raw() {
-                win::init(h.hwnd.get(), ctx.clone());
-            }
+    /// With eframe's renderer (the fallback, `KITJE_RENDERER=glow`).
+    pub fn from_eframe(cc: &eframe::CreationContext<'_>) -> Self {
+        let hwnd = cc.window_handle().ok().and_then(|handle| match handle.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+            _ => None,
+        });
+        Self::new(&cc.egui_ctx, hwnd)
+    }
+
+    pub fn new(ctx: &egui::Context, hwnd: Option<isize>) -> Self {
+        let ctx = ctx.clone();
+        if let Some(hwnd) = hwnd {
+            win::init(hwnd, ctx.clone());
         }
         style::install_fonts(&ctx);
         ctx.global_style_mut(|s| {
@@ -1003,11 +1010,17 @@ impl eframe::App for Kitje {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+}
+
+impl Kitje {
+    /// One frame of the launcher, from either event loop (`launcher_loop`, or eframe's).
+    pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
 
-        // eframe shows the window after the first frame; we start in the tray instead,
-        // unless started with `--show [text]`. eframe makes the window visible right after
-        // frame 1, so act on frame 2.
+        // We start in the tray, unless started with `--show [text]`. eframe (the fallback)
+        // makes the window visible right after frame 1, so act on frame 2.
         if self.startup_frames < 1 {
             self.startup_frames += 1;
             ctx.request_repaint();

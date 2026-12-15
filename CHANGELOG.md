@@ -32,6 +32,9 @@ release and fails if the tagged version has no section here.
 ### Changed
 
 - The window keeps its height while an IME is composing.
+- The launcher is drawn with Direct3D 11 into a composition swap chain instead of OpenGL,
+  the groundwork for its rounded acrylic look. `KITJE_RENDERER=glow` brings back OpenGL,
+  which kitje also uses by itself when Direct3D 11 is not available.
 - Result icons are loaded at their exact size on screen.
 - Starting kitje points the "start with Windows" entry at the current exe.
 - kitje compiles voidtools' Everything SDK (MIT) itself instead of depending on

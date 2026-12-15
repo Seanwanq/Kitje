@@ -1479,8 +1479,10 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 name = "kitje"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "cc",
  "eframe",
+ "egui-winit",
  "global-hotkey",
  "ib-matcher",
  "memmap2",
@@ -1490,6 +1492,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tray-icon",
  "windows",
+ "winit",
  "winresource",
 ]
 

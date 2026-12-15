@@ -15,7 +15,9 @@ mod i18n;
 mod icons;
 mod install;
 mod ime;
+mod d3d;
 mod ipc;
+mod launcher_loop;
 mod item;
 mod matching;
 mod net;
@@ -157,21 +159,30 @@ fn main() {
         welcome_ui::open(true);
     }
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("kitje")
-            .with_app_id("kitje")
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_always_on_top()
-            .with_inner_size([cfg.width, 60.0])
-            .with_position([-32000.0, -32000.0]),
-        renderer: eframe::Renderer::Glow,
-        ..Default::default()
-    };
-    if let Err(e) = eframe::run_native("kitje", options, Box::new(|cc| Ok(Box::new(app::Kitje::new(cc))))) {
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("kitje")
+        .with_app_id("kitje")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_taskbar(false)
+        .with_always_on_top()
+        .with_inner_size([cfg.width, 60.0])
+        .with_position([-32000.0, -32000.0]);
+    // Direct3D 11 into a composition swap chain; eframe's OpenGL renderer when that cannot
+    // start, or with KITJE_RENDERER=glow (to compare, or to work around a driver).
+    if std::env::var("KITJE_RENDERER").as_deref() != Ok("glow") {
+        match launcher_loop::run(viewport.clone()) {
+            Ok(()) => return,
+            Err(launcher_loop::Error::Fatal(e)) => {
+                win::message_box(&format!("kitje could not start: {e}"));
+                return;
+            }
+            Err(launcher_loop::Error::Unavailable(e)) => trace(&format!("Direct3D composition unavailable ({e}); using OpenGL")),
+        }
+    }
+    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
+    if let Err(e) = eframe::run_native("kitje", options, Box::new(|cc| Ok(Box::new(app::Kitje::from_eframe(cc))))) {
         win::message_box(&format!("kitje could not start: {e}"));
     }
 }
