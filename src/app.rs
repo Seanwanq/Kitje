@@ -142,6 +142,8 @@ pub struct Kitje {
     was_focused: bool,
     /// Pinyin being typed: the window height waits for it (see `ime`).
     composition: Composition,
+    /// Hold the height still while composing: only needed under eframe (egui#9308, see `ime`).
+    hold_height_while_composing: bool,
     started: bool,
     startup_frames: u8,
     sent_at: Instant,
@@ -165,7 +167,7 @@ impl Kitje {
             RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
             _ => None,
         });
-        Self::new(&cc.egui_ctx, hwnd)
+        Self { hold_height_while_composing: true, ..Self::new(&cc.egui_ctx, hwnd) }
     }
 
     pub fn new(ctx: &egui::Context, hwnd: Option<isize>) -> Self {
@@ -213,6 +215,7 @@ impl Kitje {
             blur,
             was_focused: false,
             composition: Composition::default(),
+            hold_height_while_composing: false,
             started: false,
             startup_frames: 0,
             sent_at: Instant::now(),
@@ -1073,11 +1076,12 @@ impl Kitje {
         self.receive();
         crate::trace(&format!("frame {:.1} ms", frame_start.elapsed().as_secs_f64() * 1000.0));
 
-        // Grow and shrink smoothly towards the height the list needs. While the IME is
-        // composing the size stays put (workaround for egui#9308, see `ime`); the list is
-        // clipped above the footer until the text is committed. Without animations the size
-        // changes in one step, which never triggers the bug.
-        let target = if self.cfg.animations && self.composition.is_composing() {
+        // Grow and shrink smoothly towards the height the list needs. Under eframe the size
+        // stays put while the IME is composing (workaround for egui#9308, see `ime`); the list
+        // is clipped above the footer until the text is committed. Without animations the size
+        // changes in one step, which never triggers the bug. kitje's own loop
+        // (`launcher_loop`) has no such bug, so there the window follows the pinyin.
+        let target = if self.cfg.animations && self.hold_height_while_composing && self.composition.is_composing() {
             self.height
         } else {
             self.desired_height()
