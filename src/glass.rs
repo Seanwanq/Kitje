@@ -80,13 +80,13 @@ pub struct MaskImage {
     pub inset: u32,
 }
 
-/// How far inside the edge of a `side`-square with continuous corners of extent `e` the point
-/// (px, py) is (negative outside), in pixels.
-fn depth(px: f32, py: f32, side: f32, e: f32) -> f32 {
-    let (dx, dy) = ((e - px).max(px - (side - e)), (e - py).max(py - (side - e)));
+/// How far inside the edge of a `w` × `h` rectangle with continuous corners of extent `e` the
+/// point (px, py) is (negative outside), in pixels.
+pub(crate) fn depth(px: f32, py: f32, w: f32, h: f32, e: f32) -> f32 {
+    let (dx, dy) = ((e - px).max(px - (w - e)), (e - py).max(py - (h - e)));
     if dx <= 0.0 || dy <= 0.0 {
         // Along a straight edge: the distance to the nearest edge.
-        return px.min(side - px).min(py).min(side - py);
+        return px.min(w - px).min(py).min(h - py);
     }
     // In a corner: the superellipse's implicit value over its gradient's length, which is the
     // distance to the curve to first order (exact on the straight edges and the diagonal's
@@ -99,12 +99,17 @@ fn depth(px: f32, py: f32, side: f32, e: f32) -> f32 {
 
 /// How much of the pixel at (x, y) lies at least `by` pixels inside the shape.
 fn coverage(x: u32, y: u32, side: f32, e: f32, by: f32) -> f32 {
-    (depth(x as f32 + 0.5, y as f32 + 0.5, side, e) - by + 0.5).clamp(0.0, 1.0)
+    (depth(x as f32 + 0.5, y as f32 + 0.5, side, side, e) - by + 0.5).clamp(0.0, 1.0)
+}
+
+/// How far along each edge a corner as big as a circular one of `radius` pixels reaches.
+pub(crate) fn corner_extent(radius: f32) -> f32 {
+    radius * SMOOTH_EXTENT
 }
 
 /// The mask for corners as big as circular ones of `radius` pixels (see `SMOOTH_EXTENT`).
 pub fn mask_image(radius: f32, stroke: Option<f32>) -> MaskImage {
-    let radius = radius * SMOOTH_EXTENT;
+    let radius = corner_extent(radius);
     let inset = radius.ceil().max(1.0) as u32;
     let side = inset * 2 + 2;
     let mut pixels = Vec::with_capacity((side * side * 4) as usize);
@@ -196,6 +201,8 @@ pub struct Glass {
     // The pictures behind the masks, kept alive.
     images: Vec<IDXGISwapChain1>,
     content: Option<windows::UI::Composition::SpriteVisual>,
+    /// The shadow shaped like the glass; without it, DWM's square one stays.
+    shadow: Option<crate::shadow::Shadow>,
     scale: f32,
     colors: (Color32, Color32),
 }
@@ -226,6 +233,9 @@ impl Glass {
             ring_mask.SetIsCenterHollow(true)?;
             let tint = c.CreateColorBrush()?;
             let border = c.CreateColorBrush()?;
+            let shadow = crate::shadow::Shadow::new(&c, hwnd)
+                .map_err(|e| crate::trace(&format!("glass: own shadow unavailable ({e}); keeping DWM's")))
+                .ok();
             let mut glass = Glass {
                 _queue: queue,
                 _target: target,
@@ -237,6 +247,7 @@ impl Glass {
                 ring_mask,
                 images: Vec::new(),
                 content: None,
+                shadow,
                 scale: 0.0,
                 colors: (Color32::TRANSPARENT, Color32::TRANSPARENT),
             };
@@ -337,6 +348,9 @@ impl Glass {
             images.push(swap_chain);
         }
         self.images = images;
+        if let Some(shadow) = self.shadow.as_mut() {
+            shadow.set_scale(gpu, &self.compositor, scale)?;
+        }
         self.scale = scale;
         Ok(())
     }

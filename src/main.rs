@@ -11,6 +11,7 @@ mod currency;
 mod everything;
 mod faults;
 mod glass;
+mod shadow;
 mod history;
 mod i18n;
 mod icons;

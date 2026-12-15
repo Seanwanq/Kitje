@@ -172,6 +172,11 @@ pub fn style_window(dark: bool) -> bool {
     dwm_set(h, 38, 3) // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW (acrylic)
 }
 
+/// No non-client drawing from DWM, which takes its drop shadow away (`shadow` draws one).
+pub fn drop_dwm_shadow(hwnd: isize) -> bool {
+    dwm_set(HWND(hwnd as *mut c_void), 2, 1) // DWMWA_NCRENDERING_POLICY = DWMNCRP_DISABLED
+}
+
 /// Let the window use the host backdrop in Windows.UI.Composition (Windows 11 and later).
 pub fn use_host_backdrop(hwnd: isize) -> bool {
     dwm_set(HWND(hwnd as *mut c_void), 17, 1) // DWMWA_USE_HOSTBACKDROPBRUSH
