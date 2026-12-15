@@ -122,16 +122,25 @@ struct Wizard {
     hotkey: HotkeyPage,
     everything: EverythingPage,
     prefs: PrefsPage,
+    /// The acrylic grain, on composition glass.
+    grain: Option<egui::TextureHandle>,
 }
 
 impl Wizard {
-    fn new(cc: &eframe::CreationContext<'_>, first_run: bool) -> Self {
-        let ctx = cc.egui_ctx.clone();
+    /// With eframe's renderer (the fallback, `KITJE_RENDERER=glow`).
+    fn from_eframe(cc: &eframe::CreationContext<'_>, first_run: bool) -> Self {
+        let hwnd = cc.window_handle().ok().and_then(|handle| match handle.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+            _ => None,
+        });
+        Self::new(&cc.egui_ctx, hwnd, first_run)
+    }
+
+    fn new(ctx: &egui::Context, hwnd: Option<isize>, first_run: bool) -> Self {
+        let ctx = ctx.clone();
         style::install_fonts(&ctx);
-        if let Ok(handle) = cc.window_handle()
-            && let RawWindowHandle::Win32(h) = handle.as_raw()
-        {
-            win::init(h.hwnd.get(), ctx.clone());
+        if let Some(hwnd) = hwnd {
+            win::init(hwnd, ctx.clone());
         }
         let cfg = config::reload();
         let dark = style::is_dark(&cfg);
@@ -161,6 +170,7 @@ impl Wizard {
             hotkey: HotkeyPage::new(),
             everything: EverythingPage::new(),
             prefs: PrefsPage::new(),
+            grain: None,
         }
     }
 
@@ -425,9 +435,26 @@ impl eframe::App for Wizard {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+}
+
+impl crate::window_loop::GlassApp for Wizard {
+    fn frame(&mut self, ui: &mut Ui) {
+        Wizard::frame(self, ui);
+    }
+
+    fn glass_colors(&self) -> (Color32, Color32) {
+        (self.palette.glass, self.palette.rim)
+    }
+}
+
+impl Wizard {
+    /// One frame, from either event loop (`window_loop`, or eframe's).
+    fn frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
-        ui.painter().rect_filled(full, CornerRadius::ZERO, self.palette.tint);
+        crate::glass::paint_backdrop(ui.painter(), full, self.palette.tint, &mut self.grain);
         // No title bar: drag the window by its background.
         let drag = ui.interact(full, egui::Id::unique("kitje-welcome").with("drag"), Sense::drag());
         if drag.drag_started() {
@@ -722,17 +749,25 @@ pub fn run_window(first_run: bool) {
         win::focus_window_titled(&title());
         return;
     }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(title())
-            .with_app_id("kitje-welcome")
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_resizable(false)
-            .with_inner_size([WIDTH, HEIGHT]),
-        renderer: eframe::Renderer::Glow,
-        centered: true,
-        ..Default::default()
-    };
-    let _ = eframe::run_native("kitje-welcome", options, Box::new(move |cc| Ok(Box::new(Wizard::new(cc, first_run)))));
+    let viewport = egui::ViewportBuilder::default()
+        .with_title(title())
+        .with_app_id("kitje-welcome")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_inner_size([WIDTH, HEIGHT]);
+    // The launcher's renderer and glass (#35), with the same fallback to eframe's OpenGL.
+    if crate::window_loop::wanted() {
+        use crate::window_loop::{self, Error, Show};
+        match window_loop::run("welcome window", viewport.clone(), Show::CentredAfterFirstFrame, move |ctx, hwnd| Wizard::new(ctx, Some(hwnd), first_run)) {
+            Ok(()) => return,
+            Err(Error::Fatal(e)) => {
+                crate::trace(&format!("welcome window: {e}"));
+                return;
+            }
+            Err(Error::Unavailable(e)) => crate::trace(&format!("Direct3D composition unavailable ({e}); using OpenGL")),
+        }
+    }
+    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, centered: true, ..Default::default() };
+    let _ = eframe::run_native("kitje-welcome", options, Box::new(move |cc| Ok(Box::new(Wizard::from_eframe(cc, first_run)))));
 }

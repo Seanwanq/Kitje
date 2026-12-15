@@ -673,15 +673,7 @@ impl Kitje {
         // The backdrop tint is drawn at full strength at once (the acrylic underneath can't
         // fade); the content fades in over it. On composition glass the tint is in the
         // composition tree, and egui adds the acrylic grain.
-        if win::glass() {
-            let grain = self.grain.get_or_insert_with(|| crate::glass::grain(&ctx));
-            let mut mesh = egui::Mesh::with_texture(grain.id());
-            let tiles = full.size() / crate::glass::GRAIN_SIDE as f32;
-            mesh.add_rect_with_uv(full, Rect::from_min_size(Pos2::ZERO, tiles), crate::glass::GRAIN_COLOR);
-            ui.painter().add(mesh);
-        } else {
-            ui.painter().rect_filled(full, CornerRadius::ZERO, p.tint);
-        }
+        crate::glass::paint_backdrop(ui.painter(), full, p.tint, &mut self.grain);
         // Inner corners follow the window's: the rows sit 8 points in.
         let row_radius = if win::glass() { (crate::glass::RADIUS - 8.0) as u8 } else { 9 };
         let shown = if anim { ease_out(self.shown_at.elapsed().as_secs_f32() / FADE_S) } else { 1.0 };
@@ -1034,17 +1026,22 @@ impl eframe::App for Kitje {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.frame(ui);
+        Kitje::frame(self, ui);
+    }
+}
+
+impl crate::window_loop::GlassApp for Kitje {
+    fn frame(&mut self, ui: &mut egui::Ui) {
+        Kitje::frame(self, ui);
+    }
+
+    fn glass_colors(&self) -> (Color32, Color32) {
+        (self.palette.glass, self.palette.rim)
     }
 }
 
 impl Kitje {
-    /// The glass's tint and border for the current theme (see `glass`).
-    pub fn glass_colors(&self) -> (Color32, Color32) {
-        (self.palette.glass, self.palette.rim)
-    }
-
-    /// One frame of the launcher, from either event loop (`launcher_loop`, or eframe's).
+    /// One frame of the launcher, from either event loop (`window_loop`, or eframe's).
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
 
@@ -1106,7 +1103,7 @@ impl Kitje {
         // stays put while the IME is composing (workaround for egui#9308, see `ime`); the list
         // is clipped above the footer until the text is committed. Without animations the size
         // changes in one step, which never triggers the bug. kitje's own loop
-        // (`launcher_loop`) has no such bug, so there the window follows the pinyin.
+        // (`window_loop`) has no such bug, so there the window follows the pinyin.
         let target = if self.cfg.animations && self.hold_height_while_composing && self.composition.is_composing() {
             self.height
         } else {

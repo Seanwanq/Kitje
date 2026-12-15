@@ -35,8 +35,23 @@ pub const RADIUS: f32 = 20.0;
 pub const GRAIN_SIDE: usize = 64;
 pub const GRAIN_COLOR: Color32 = Color32::from_rgba_premultiplied(5, 5, 5, 5);
 
+/// The window's backdrop as egui draws it: the tint over DWM's acrylic, or on the glass (where
+/// the tint is in the composition tree) acrylic's grain. `grain` keeps the texture.
+pub fn paint_backdrop(painter: &eframe::egui::Painter, rect: eframe::egui::Rect, tint: Color32, grain: &mut Option<eframe::egui::TextureHandle>) {
+    use eframe::egui::{CornerRadius, Mesh, Pos2, Rect};
+    if !crate::win::glass() {
+        painter.rect_filled(rect, CornerRadius::ZERO, tint);
+        return;
+    }
+    let texture = grain.get_or_insert_with(|| self::grain(painter.ctx()));
+    let mut mesh = Mesh::with_texture(texture.id());
+    let tiles = rect.size() / GRAIN_SIDE as f32;
+    mesh.add_rect_with_uv(rect, Rect::from_min_size(Pos2::ZERO, tiles), GRAIN_COLOR);
+    painter.add(mesh);
+}
+
 /// Acrylic's grain: grey noise, tiled.
-pub fn grain(ctx: &eframe::egui::Context) -> eframe::egui::TextureHandle {
+fn grain(ctx: &eframe::egui::Context) -> eframe::egui::TextureHandle {
     let mut state: u32 = 0x9E37_79B9;
     let pixels: Vec<Color32> = (0..GRAIN_SIDE * GRAIN_SIDE)
         .map(|_| {

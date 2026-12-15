@@ -18,7 +18,6 @@ mod install;
 mod ime;
 mod d3d;
 mod ipc;
-mod launcher_loop;
 mod item;
 mod matching;
 mod net;
@@ -35,6 +34,7 @@ mod welcome_pages;
 mod welcome_ui;
 mod welcome_watch;
 mod win;
+mod window_loop;
 mod winlist;
 
 use eframe::egui;
@@ -172,14 +172,14 @@ fn main() {
         .with_position([-32000.0, -32000.0]);
     // Direct3D 11 into a composition swap chain; eframe's OpenGL renderer when that cannot
     // start, or with KITJE_RENDERER=glow (to compare, or to work around a driver).
-    if std::env::var("KITJE_RENDERER").as_deref() != Ok("glow") {
-        match launcher_loop::run(viewport.clone()) {
+    if window_loop::wanted() {
+        match window_loop::run("launcher window", viewport.clone(), window_loop::Show::ByApp, |ctx, hwnd| app::Kitje::new(ctx, Some(hwnd))) {
             Ok(()) => return,
-            Err(launcher_loop::Error::Fatal(e)) => {
+            Err(window_loop::Error::Fatal(e)) => {
                 win::message_box(&format!("kitje could not start: {e}"));
                 return;
             }
-            Err(launcher_loop::Error::Unavailable(e)) => trace(&format!("Direct3D composition unavailable ({e}); using OpenGL")),
+            Err(window_loop::Error::Unavailable(e)) => trace(&format!("Direct3D composition unavailable ({e}); using OpenGL")),
         }
     }
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };

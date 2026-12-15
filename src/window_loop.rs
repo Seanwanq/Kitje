@@ -1,36 +1,58 @@
-//! The launcher's own event loop: what eframe did for its one window, with egui drawn by
-//! Direct3D 11 into a composition swap chain (`d3d`) instead of OpenGL. Input, the input
-//! method, the cursor and the clipboard go through egui-winit as before; the window is made
-//! from the same `ViewportBuilder`, so it keeps its DWM acrylic and corners.
+//! kitje's own event loop for one window (the launcher, the welcome wizard): what eframe did,
+//! with egui drawn by Direct3D 11 into a composition swap chain (`d3d`) instead of OpenGL, on
+//! the rounded glass (`glass`) where Windows can do it. Input, the input method, the cursor and
+//! the clipboard go through egui-winit as before; the window is made from the same
+//! `ViewportBuilder`.
 //!
 //! Like eframe, a hidden window runs no UI: `win::show` asks for a repaint, which runs it again.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, ViewportBuilder, ViewportId, ViewportInfo};
+use eframe::egui::{self, Color32, ViewportBuilder, ViewportCommand, ViewportId, ViewportInfo};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalPosition;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{Window, WindowId};
 
-use crate::app::Kitje;
 use crate::d3d::{Gpu, Painter, Surface};
 use crate::glass::Glass;
 use crate::win;
 
-/// The launcher clears to fully transparent, as before.
+/// kitje's windows clear to fully transparent.
 const CLEAR: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
 /// The launcher hides or shows itself on its second frame: run that many while hidden.
 const STARTUP_FRAMES: u64 = 2;
+
+/// A window's contents.
+pub trait GlassApp {
+    fn frame(&mut self, ui: &mut egui::Ui);
+    /// The glass's tint and border for the current theme.
+    fn glass_colors(&self) -> (Color32, Color32);
+}
+
+/// How the window appears.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Show {
+    /// The app shows and hides it (the launcher starts in the tray).
+    ByApp,
+    /// Centred on its monitor once the first frame is drawn (as eframe's `centered`).
+    CentredAfterFirstFrame,
+}
 
 pub enum Error {
     /// Direct3D 11 or composition cannot be used here: use eframe's renderer instead.
     Unavailable(String),
     /// Failed after the event loop existed; another renderer cannot start in this process.
     Fatal(String),
+}
+
+/// Whether to try this loop at all: `KITJE_RENDERER=glow` keeps eframe's OpenGL renderer.
+pub fn wanted() -> bool {
+    std::env::var("KITJE_RENDERER").as_deref() != Ok("glow")
 }
 
 enum Wake {
@@ -50,16 +72,22 @@ impl Graphics {
     }
 }
 
-struct Runner {
+type MakeApp<A> = Box<dyn FnOnce(&egui::Context, isize) -> A>;
+
+struct Runner<A: GlassApp> {
+    /// For the trace: "launcher window", "welcome window".
+    name: &'static str,
     graphics: Graphics,
     builder: ViewportBuilder,
+    show: Show,
     ctx: egui::Context,
     window: Option<Arc<Window>>,
     surface: Option<Surface>,
     /// The rounded composition glass (#30); without it, DWM's acrylic (`Surface` shows egui).
     glass: Option<Glass>,
     state: Option<egui_winit::State>,
-    app: Option<Kitje>,
+    make: Option<MakeApp<A>>,
+    app: Option<A>,
     info: ViewportInfo,
     actions: Vec<egui_winit::ActionRequested>,
     next_paint: Option<Instant>,
@@ -67,7 +95,12 @@ struct Runner {
     error: Option<String>,
 }
 
-pub fn run(builder: ViewportBuilder) -> Result<(), Error> {
+pub fn run<A: GlassApp + 'static>(
+    name: &'static str,
+    builder: ViewportBuilder,
+    show: Show,
+    make: impl FnOnce(&egui::Context, isize) -> A + 'static,
+) -> Result<(), Error> {
     // Everything that can fail and still leave eframe as a way out happens before the event
     // loop exists: winit allows one per process.
     let graphics = Graphics::new().map_err(|e| Error::Unavailable(e.to_string()))?;
@@ -78,13 +111,16 @@ pub fn run(builder: ViewportBuilder) -> Result<(), Error> {
         let _ = proxy.send_event(Wake::Repaint(Instant::now() + info.delay));
     });
     let mut runner = Runner {
+        name,
         graphics,
         builder: builder.with_visible(false),
+        show,
         ctx,
         window: None,
         surface: None,
         glass: None,
         state: None,
+        make: Some(Box::new(make)),
         app: None,
         info: ViewportInfo::default(),
         actions: Vec::new(),
@@ -99,9 +135,13 @@ pub fn run(builder: ViewportBuilder) -> Result<(), Error> {
     }
 }
 
-impl Runner {
+impl<A: GlassApp> Runner<A> {
+    fn trace(&self, what: &str) {
+        crate::trace(&format!("{}: {what}", self.name));
+    }
+
     fn fail(&mut self, event_loop: &ActiveEventLoop, what: &str, e: impl std::fmt::Display) {
-        crate::trace(&format!("launcher window: {what}: {e}"));
+        self.trace(&format!("{what}: {e}"));
         self.error = Some(format!("{what}: {e}"));
         event_loop.exit();
     }
@@ -127,10 +167,11 @@ impl Runner {
         self.info.events.clear();
 
         let output = self.ctx.run_ui(raw_input, |ui| app.frame(ui));
+        let mut problems = Vec::new();
         if let Some(glass) = self.glass.as_mut() {
             let scaled = glass.set_scale(&self.graphics.gpu, window.scale_factor() as f32);
             if let Err(e) = scaled.and_then(|()| glass.set_colors(app.glass_colors())) {
-                crate::trace(&format!("launcher window: glass: {e}"));
+                problems.push(format!("glass: {e}"));
             }
         }
         state.handle_platform_output(&window, output.platform_output);
@@ -138,27 +179,40 @@ impl Runner {
 
         let size = window.inner_size();
         if let Err(e) = surface.resize(&self.graphics.gpu, [size.width, size.height]) {
-            crate::trace(&format!("launcher window: resize: {e}"));
+            problems.push(format!("resize: {e}"));
         }
         let Graphics { gpu, painter } = &mut self.graphics;
         let mut textures = output.textures_delta;
         let painted = painter.paint(gpu, surface, output.pixels_per_point, &primitives, &textures, CLEAR);
         textures.clear(); // applied (or, when the device is lost, rebuilt from scratch)
+        for problem in problems {
+            self.trace(&problem);
+        }
         if !painted {
             self.recover(event_loop);
             return;
         }
+        let mut close = false;
         if let Some(viewport) = output.viewport_output.get(&ViewportId::ROOT) {
+            close = viewport.commands.iter().any(|c| matches!(c, ViewportCommand::Close));
             egui_winit::process_viewport_commands(&self.ctx, &mut self.info, viewport.commands.iter().cloned(), &window, &mut self.actions);
             self.actions.clear();
         }
         self.frames += 1;
+        if self.frames == 1 && self.show == Show::CentredAfterFirstFrame {
+            centre(&window);
+            window.set_visible(true);
+            window.focus_window();
+        }
+        if close {
+            event_loop.exit();
+        }
     }
 
     /// The graphics device went away (driver update, GPU reset): start it again and redraw.
     /// The font atlas is rebuilt; app icons come back as they are next loaded.
     fn recover(&mut self, event_loop: &ActiveEventLoop) {
-        crate::trace("launcher window: graphics device lost, recreating");
+        self.trace("graphics device lost, recreating");
         let Some(window) = self.window.clone() else { return };
         let graphics = match Graphics::new() {
             Ok(g) => g,
@@ -190,7 +244,16 @@ fn hwnd_of(window: &Window) -> Option<isize> {
     }
 }
 
-impl ApplicationHandler<Wake> for Runner {
+/// Put the window in the middle of its monitor.
+fn centre(window: &Window) {
+    let Some(monitor) = window.current_monitor().or_else(|| window.primary_monitor()) else { return };
+    let (at, area, size) = (monitor.position(), monitor.size(), window.outer_size());
+    let x = at.x + (area.width as i32 - size.width as i32) / 2;
+    let y = at.y + (area.height as i32 - size.height as i32) / 2;
+    window.set_outer_position(PhysicalPosition::new(x, y));
+}
+
+impl<A: GlassApp> ApplicationHandler<Wake> for Runner<A> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -217,7 +280,7 @@ impl ApplicationHandler<Wake> for Runner {
                     self.glass = Some(glass);
                     win::set_glass(true);
                 }
-                Err(e) => crate::trace(&format!("launcher window: composition glass unavailable ({e}); using DWM acrylic")),
+                Err(e) => self.trace(&format!("composition glass unavailable ({e}); using DWM acrylic")),
             }
         }
         if self.surface.is_none() {
@@ -236,7 +299,9 @@ impl ApplicationHandler<Wake> for Runner {
         );
         egui_winit::update_viewport_info(&mut self.info, &self.ctx, &window, true);
         self.state = Some(state);
-        self.app = Some(Kitje::new(&self.ctx, Some(hwnd)));
+        if let Some(make) = self.make.take() {
+            self.app = Some(make(&self.ctx, hwnd));
+        }
         self.window = Some(window);
         self.repaint_now();
     }
@@ -244,7 +309,7 @@ impl ApplicationHandler<Wake> for Runner {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(window) = self.window.clone() else { return };
         match &event {
-            // As with eframe: closing the launcher window (Alt+F4) ends kitje.
+            // As with eframe: closing the window (Alt+F4) ends the loop.
             WindowEvent::CloseRequested => {
                 event_loop.exit();
                 return;

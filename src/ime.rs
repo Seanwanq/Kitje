@@ -4,7 +4,7 @@
 //! of continuous resize repaints, which detaches the IME context and drops the composition,
 //! so the letter typed before vanishes. Under eframe (the OpenGL fallback) kitje keeps the
 //! window height still while composing and grows it once the text is committed. kitje's own
-//! loop (`launcher_loop`) has no logic-only pass, so it lets the window grow while composing.
+//! loop (`window_loop`) has no logic-only pass, so it lets the window grow while composing.
 
 use eframe::egui::{Event, ImeEvent};
 

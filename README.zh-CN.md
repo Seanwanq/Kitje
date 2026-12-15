@@ -75,7 +75,7 @@ kitje 不收集使用数据，使用记录只保存在你的电脑上。只有�
   - `kitje.exe --dict apple` 打印一次词典查询结果。
   - `KITJE_TRACE=1` 把耗时写入 `%TEMP%\kitje-trace.log`。
   - `KITJE_HOME=<文件夹>` 使用另一个设置文件夹，并作为独立实例运行，方便在平时用的 kitje 旁边测试。
-  - `KITJE_RENDERER=glow` 用 OpenGL 而不是 Direct3D 11 绘制启动器。Direct3D 11 不可用时，kitje 也会自动改用它。
+  - `KITJE_RENDERER=glow` 用 OpenGL 而不是 Direct3D 11 绘制 kitje 的窗口。Direct3D 11 不可用时，kitje 也会自动改用它。
   - `KITJE_BACKDROP=dwm` 用 Windows 自带的亚克力（8 px 圆角），而不是 kitje 自己的圆角玻璃（20 px）。
 
 ## 构建
