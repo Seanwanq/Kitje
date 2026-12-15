@@ -181,7 +181,7 @@ impl HotkeyPage {
     fn record(&mut self, ui: &Ui, cfg: &mut Config) {
         let captured = ui.input(|i| {
             i.events.iter().find_map(|e| match e {
-                Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+                Event::Key { key, pressed: true, modifiers, .. } if !settings_ui::is_modifier_key(*key) => Some((*key, *modifiers)),
                 _ => None,
             })
         });

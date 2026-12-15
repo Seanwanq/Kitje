@@ -328,7 +328,7 @@ impl Settings {
         if self.recording {
             let captured = ui.input(|i| {
                 i.events.iter().find_map(|e| match e {
-                    egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+                    egui::Event::Key { key, pressed: true, modifiers, .. } if !is_modifier_key(*key) => Some((*key, *modifiers)),
                     _ => None,
                 })
             });
@@ -758,8 +758,27 @@ pub(crate) fn is_function_key(key: Key) -> bool {
     n.len() >= 2 && n.starts_with('F') && n[1..].chars().all(|c| c.is_ascii_digit())
 }
 
+/// egui sends Alt, Ctrl, Shift and Win on their own as key presses too.
+/// A recorder skips them and waits for the key that goes with them.
+pub(crate) fn is_modifier_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::AltLeft
+            | Key::AltRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::SuperLeft
+            | Key::SuperRight
+    )
+}
+
 /// "Ctrl+Alt+K" from a key press, or None for a lone modifier.
 pub(crate) fn hotkey_text(key: Key, mods: egui::Modifiers) -> Option<String> {
+    if is_modifier_key(key) {
+        return None;
+    }
     let name = match key {
         Key::Space => "Space".to_string(),
         Key::Enter => "Enter".to_string(),
@@ -816,4 +835,29 @@ pub fn run(row: Option<String>) {
         ..Default::default()
     };
     let _ = eframe::run_native("kitje-settings", options, Box::new(move |cc| Ok(Box::new(Settings::new(cc, row.as_deref())))));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lone_modifier_is_not_a_hotkey() {
+        let alt = egui::Modifiers { alt: true, ..Default::default() };
+        let ctrl = egui::Modifiers { ctrl: true, ..Default::default() };
+        assert_eq!(hotkey_text(Key::AltLeft, alt), None);
+        assert_eq!(hotkey_text(Key::AltRight, alt), None);
+        assert_eq!(hotkey_text(Key::ControlLeft, ctrl), None);
+        assert_eq!(hotkey_text(Key::ShiftLeft, egui::Modifiers::SHIFT), None);
+        assert_eq!(hotkey_text(Key::SuperLeft, egui::Modifiers::NONE), None);
+    }
+
+    #[test]
+    fn the_key_after_a_modifier_is_the_hotkey() {
+        let alt = egui::Modifiers { alt: true, ..Default::default() };
+        let ctrl = egui::Modifiers { ctrl: true, ..Default::default() };
+        assert_eq!(hotkey_text(Key::Space, alt).as_deref(), Some("Alt+Space"));
+        assert_eq!(hotkey_text(Key::Space, ctrl).as_deref(), Some("Ctrl+Space"));
+        assert!(tray::parse_hotkey("Alt+Space").is_some());
+    }
 }
