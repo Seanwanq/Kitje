@@ -10,6 +10,7 @@ mod config;
 mod currency;
 mod everything;
 mod faults;
+mod glass;
 mod history;
 mod i18n;
 mod icons;

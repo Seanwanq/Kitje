@@ -1492,6 +1492,8 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tray-icon",
  "windows",
+ "windows-core",
+ "windows-numerics",
  "winit",
  "winresource",
 ]

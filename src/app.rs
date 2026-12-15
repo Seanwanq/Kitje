@@ -60,6 +60,9 @@ pub(crate) struct Palette {
     pub(crate) danger: Color32,
     pub(crate) ok: Color32,
     pub(crate) warn: Color32,
+    /// On composition glass (`glass`): the tint over the blurred backdrop, and the border.
+    pub(crate) glass: Color32,
+    pub(crate) rim: Color32,
 }
 
 impl Palette {
@@ -81,6 +84,8 @@ impl Palette {
                 danger: Color32::from_rgb(255, 105, 97),
                 ok: Color32::from_rgb(48, 209, 88),
                 warn: Color32::from_rgb(255, 179, 64),
+                glass: Color32::from_rgba_unmultiplied(62, 62, 65, 212),
+                rim: Color32::from_rgba_unmultiplied(255, 255, 255, 60),
             }
         } else {
             Self {
@@ -97,6 +102,8 @@ impl Palette {
                 danger: Color32::from_rgb(215, 40, 40),
                 ok: Color32::from_rgb(30, 158, 70),
                 warn: Color32::from_rgb(199, 119, 0),
+                glass: Color32::from_rgba_unmultiplied(240, 240, 242, 225),
+                rim: Color32::from_rgba_unmultiplied(0, 0, 0, 64),
             }
         }
     }
@@ -158,6 +165,8 @@ pub struct Kitje {
     appeared: HashMap<String, Instant>,
     sel_y: Option<f32>,
     last_frame: Instant,
+    /// The acrylic grain, on composition glass.
+    grain: Option<egui::TextureHandle>,
 }
 
 impl Kitje {
@@ -226,6 +235,7 @@ impl Kitje {
             appeared: HashMap::new(),
             sel_y: None,
             last_frame: Instant::now(),
+            grain: None,
         }
     }
 
@@ -661,8 +671,19 @@ impl Kitje {
         let mut animating = false;
 
         // The backdrop tint is drawn at full strength at once (the acrylic underneath can't
-        // fade); the content fades in over it.
-        ui.painter().rect_filled(full, CornerRadius::ZERO, p.tint);
+        // fade); the content fades in over it. On composition glass the tint is in the
+        // composition tree, and egui adds the acrylic grain.
+        if win::glass() {
+            let grain = self.grain.get_or_insert_with(|| crate::glass::grain(&ctx));
+            let mut mesh = egui::Mesh::with_texture(grain.id());
+            let tiles = full.size() / crate::glass::GRAIN_SIDE as f32;
+            mesh.add_rect_with_uv(full, Rect::from_min_size(Pos2::ZERO, tiles), crate::glass::GRAIN_COLOR);
+            ui.painter().add(mesh);
+        } else {
+            ui.painter().rect_filled(full, CornerRadius::ZERO, p.tint);
+        }
+        // Inner corners follow the window's: the rows sit 8 points in.
+        let row_radius = if win::glass() { (crate::glass::RADIUS - 8.0) as u8 } else { 9 };
         let shown = if anim { ease_out(self.shown_at.elapsed().as_secs_f32() / FADE_S) } else { 1.0 };
         if shown < 1.0 {
             animating = true;
@@ -777,7 +798,7 @@ impl Kitje {
             };
             self.sel_y = Some(cur);
             let rect = Rect::from_min_max(pos2(left, cur), pos2(right, cur + ROW_H));
-            list_painter.rect_filled(rect, CornerRadius::same(9), p.accent);
+            list_painter.rect_filled(rect, CornerRadius::same(row_radius), p.accent);
         }
 
         let now = Instant::now();
@@ -825,7 +846,7 @@ impl Kitje {
 
                     let selected = i == self.selected;
                     if !selected && resp.hovered() {
-                        rp.rect_filled(rect, CornerRadius::same(9), p.hover);
+                        rp.rect_filled(rect, CornerRadius::same(row_radius), p.hover);
                     }
                     let (title_c, sub_c) = if selected {
                         (Color32::WHITE, Color32::from_rgba_unmultiplied(255, 255, 255, 205))
@@ -1018,6 +1039,11 @@ impl eframe::App for Kitje {
 }
 
 impl Kitje {
+    /// The glass's tint and border for the current theme (see `glass`).
+    pub fn glass_colors(&self) -> (Color32, Color32) {
+        (self.palette.glass, self.palette.rim)
+    }
+
     /// One frame of the launcher, from either event loop (`launcher_loop`, or eframe's).
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();

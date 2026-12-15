@@ -25,6 +25,16 @@ static SHOW_PENDING: AtomicBool = AtomicBool::new(false);
 static SHOW_DEMO: AtomicBool = AtomicBool::new(false);
 static SHOW_QUERY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
+/// The launcher is drawn on composition glass (`glass`) rather than DWM's acrylic.
+static GLASS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_glass(on: bool) {
+    GLASS.store(on, Ordering::Relaxed);
+}
+
+pub fn glass() -> bool {
+    GLASS.load(Ordering::Relaxed)
+}
 
 fn hwnd() -> Option<HWND> {
     match HWND_RAW.load(Ordering::Relaxed) {
@@ -142,24 +152,34 @@ unsafe fn force_foreground(h: HWND) {
     }
 }
 
+fn dwm_set(h: HWND, attr: i32, value: u32) -> bool {
+    unsafe { DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(attr), &value as *const u32 as *const c_void, size_of::<u32>() as u32).is_ok() }
+}
+
 /// Rounded corners, the acrylic backdrop and the dark/light frame.
 /// Returns whether the blurred backdrop is available.
 pub fn style_window(dark: bool) -> bool {
     let Some(h) = hwnd() else { return false };
-    unsafe {
-        let set = |attr: i32, value: u32| {
-            DwmSetWindowAttribute(
-                h,
-                DWMWINDOWATTRIBUTE(attr),
-                &value as *const u32 as *const c_void,
-                size_of::<u32>() as u32,
-            )
-            .is_ok()
-        };
-        set(20, dark as u32); // DWMWA_USE_IMMERSIVE_DARK_MODE
-        set(33, 2); // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
-        set(38, 3) // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW (acrylic)
+    dwm_set(h, 20, dark as u32); // DWMWA_USE_IMMERSIVE_DARK_MODE
+    if glass() {
+        // The glass draws the corners, border and backdrop: DWM draws none of them.
+        dwm_set(h, 33, 1); // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND
+        dwm_set(h, 34, 0xFFFF_FFFE); // DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE
+        dwm_set(h, 38, 1); // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_NONE
+        return true;
     }
+    dwm_set(h, 33, 2); // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
+    dwm_set(h, 38, 3) // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW (acrylic)
+}
+
+/// Let the window use the host backdrop in Windows.UI.Composition (Windows 11 and later).
+pub fn use_host_backdrop(hwnd: isize) -> bool {
+    dwm_set(HWND(hwnd as *mut c_void), 17, 1) // DWMWA_USE_HOSTBACKDROPBRUSH
+}
+
+/// Windows' "Transparency effects" setting.
+pub fn transparency_enabled() -> bool {
+    reg_dword(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("EnableTransparency")) != Some(0)
 }
 
 fn reg_dword(path: PCWSTR, name: PCWSTR) -> Option<u32> {

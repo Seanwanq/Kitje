@@ -16,6 +16,9 @@ raw-window-handle = "0.6"
 winit = { version = "0.30", default-features = false }
 egui-winit = { version = "0.38", default-features = false }
 bytemuck = "1"
+windows-numerics = "0.2"
+# For `#[implement]` (the glass's mask effect), at the version `windows` uses.
+windows-core = "0.61"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
@@ -31,6 +34,12 @@ version = "0.61"
 features = [
     "Data_Xml_Dom",
     "Foundation",
+    "Foundation_Numerics",
+    "Graphics_Effects",
+    "System",
+    "UI",
+    "UI_Composition",
+    "UI_Composition_Desktop",
     "UI_Notifications",
     "Win32_Foundation",
     "Win32_Globalization",
@@ -53,6 +62,9 @@ features = [
     "Win32_System_Registry",
     "Win32_System_Shutdown",
     "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+    "Win32_System_WinRT_Graphics_Direct2D",
     "Win32_UI_Controls",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",

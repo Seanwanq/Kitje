@@ -35,6 +35,8 @@ release and fails if the tagged version has no section here.
 - The launcher is drawn with Direct3D 11 into a composition swap chain instead of OpenGL,
   the groundwork for its rounded acrylic look. `KITJE_RENDERER=glow` brings back OpenGL,
   which kitje also uses by itself when Direct3D 11 is not available.
+- The launcher has 20 px rounded corners on system acrylic. Where Windows can't do that (before
+  Windows 11, transparency effects off), it keeps Windows' own acrylic with 8 px corners.
 - Result icons are loaded at their exact size on screen.
 - Starting kitje points the "start with Windows" entry at the current exe.
 - kitje compiles voidtools' Everything SDK (MIT) itself instead of depending on

@@ -18,6 +18,8 @@ use winit::window::{Window, WindowId};
 
 use crate::app::Kitje;
 use crate::d3d::{Gpu, Painter, Surface};
+use crate::glass::Glass;
+use crate::win;
 
 /// The launcher clears to fully transparent, as before.
 const CLEAR: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
@@ -54,6 +56,8 @@ struct Runner {
     ctx: egui::Context,
     window: Option<Arc<Window>>,
     surface: Option<Surface>,
+    /// The rounded composition glass (#30); without it, DWM's acrylic (`Surface` shows egui).
+    glass: Option<Glass>,
     state: Option<egui_winit::State>,
     app: Option<Kitje>,
     info: ViewportInfo,
@@ -79,6 +83,7 @@ pub fn run(builder: ViewportBuilder) -> Result<(), Error> {
         ctx,
         window: None,
         surface: None,
+        glass: None,
         state: None,
         app: None,
         info: ViewportInfo::default(),
@@ -122,6 +127,12 @@ impl Runner {
         self.info.events.clear();
 
         let output = self.ctx.run_ui(raw_input, |ui| app.frame(ui));
+        if let Some(glass) = self.glass.as_mut() {
+            let scaled = glass.set_scale(&self.graphics.gpu, window.scale_factor() as f32);
+            if let Err(e) = scaled.and_then(|()| glass.set_colors(app.glass_colors())) {
+                crate::trace(&format!("launcher window: glass: {e}"));
+            }
+        }
         state.handle_platform_output(&window, output.platform_output);
         let primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
 
@@ -154,7 +165,12 @@ impl Runner {
             Err(e) => return self.fail(event_loop, "recreate graphics", e),
         };
         let size = window.inner_size();
-        match Surface::new(&graphics.gpu, hwnd_of(&window).unwrap_or(0), [size.width, size.height]) {
+        let host = if self.glass.is_some() { None } else { hwnd_of(&window) };
+        let surface = Surface::new(&graphics.gpu, host, [size.width, size.height]).and_then(|surface| match self.glass.as_mut() {
+            Some(glass) => glass.rebuild(&graphics.gpu, surface.swap_chain()).map(|()| surface),
+            None => Ok(surface),
+        });
+        match surface {
             Ok(surface) => {
                 self.surface = Some(surface);
                 self.graphics = graphics;
@@ -187,10 +203,28 @@ impl ApplicationHandler<Wake> for Runner {
         };
         egui_winit::apply_viewport_builder_to_window(&self.ctx, &window, &self.builder);
         let Some(hwnd) = hwnd_of(&window) else { return self.fail(event_loop, "window handle", "not a Win32 window") };
-        let size = window.inner_size();
-        match Surface::new(&self.graphics.gpu, hwnd, [size.width, size.height]) {
-            Ok(surface) => self.surface = Some(surface),
-            Err(e) => return self.fail(event_loop, "composition surface", e),
+        let size = [window.inner_size().width, window.inner_size().height];
+        // The rounded glass where Windows can do it and "Transparency effects" is on; DWM's
+        // acrylic otherwise, or with KITJE_BACKDROP=dwm.
+        if std::env::var("KITJE_BACKDROP").as_deref() != Ok("dwm") && win::transparency_enabled() {
+            let gpu = &self.graphics.gpu;
+            let scale = window.scale_factor() as f32;
+            let glass = Surface::new(gpu, None, size)
+                .and_then(|surface| Glass::new(gpu, hwnd, surface.swap_chain(), scale).map(|glass| (surface, glass)));
+            match glass {
+                Ok((surface, glass)) => {
+                    self.surface = Some(surface);
+                    self.glass = Some(glass);
+                    win::set_glass(true);
+                }
+                Err(e) => crate::trace(&format!("launcher window: composition glass unavailable ({e}); using DWM acrylic")),
+            }
+        }
+        if self.surface.is_none() {
+            match Surface::new(&self.graphics.gpu, Some(hwnd), size) {
+                Ok(surface) => self.surface = Some(surface),
+                Err(e) => return self.fail(event_loop, "composition surface", e),
+            }
         }
         let state = egui_winit::State::new(
             self.ctx.clone(),

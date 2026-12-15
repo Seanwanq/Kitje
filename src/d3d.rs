@@ -58,6 +58,17 @@ impl Gpu {
         }
     }
 
+    /// A still picture (premultiplied BGRA rows) as a swap chain that composition can show.
+    pub fn image(&self, pixels: &[u8], [w, h]: [u32; 2]) -> windows::core::Result<IDXGISwapChain1> {
+        unsafe {
+            let swap_chain = self.factory.CreateSwapChainForComposition(&self.device, &swap_chain_desc([w, h]), None)?;
+            let buffer: ID3D11Texture2D = swap_chain.GetBuffer(0)?;
+            self.context.UpdateSubresource(&buffer, 0, None, pixels.as_ptr() as *const c_void, w * 4, 0);
+            swap_chain.Present(0, DXGI_PRESENT(0)).ok()?;
+            Ok(swap_chain)
+        }
+    }
+
     pub fn max_texture_side(&self) -> usize {
         // Feature level 10 allows 8192, 11 allows 16384.
         if unsafe { self.device.GetFeatureLevel() }.0 >= D3D_FEATURE_LEVEL_11_0.0 { 16384 } else { 8192 }
@@ -81,30 +92,42 @@ fn swap_chain_desc(size: [u32; 2]) -> DXGI_SWAP_CHAIN_DESC1 {
     }
 }
 
-/// The window's swap chain and the DirectComposition visual that shows it.
+/// The window's swap chain, and the DirectComposition visual that shows it unless the
+/// launcher's glass (`glass`) shows it instead.
 pub struct Surface {
     swap_chain: IDXGISwapChain1,
     target_view: Option<ID3D11RenderTargetView>,
     size: [u32; 2],
     // Kept alive: dropping them takes the picture off the window.
-    _target: IDCompositionTarget,
-    _visual: IDCompositionVisual,
+    _dcomp: Option<(IDCompositionTarget, IDCompositionVisual)>,
 }
 
 impl Surface {
-    pub fn new(gpu: &Gpu, hwnd: isize, size: [u32; 2]) -> windows::core::Result<Surface> {
+    /// With `hwnd`, DirectComposition puts the swap chain in that window; without, the caller
+    /// shows it (`swap_chain`).
+    pub fn new(gpu: &Gpu, hwnd: Option<isize>, size: [u32; 2]) -> windows::core::Result<Surface> {
         let size = [size[0].max(1), size[1].max(1)];
         unsafe {
             let swap_chain = gpu.factory.CreateSwapChainForComposition(&gpu.device, &swap_chain_desc(size), None)?;
-            let target = gpu.dcomp.CreateTargetForHwnd(HWND(hwnd as *mut c_void), true)?;
-            let visual = gpu.dcomp.CreateVisual()?;
-            visual.SetContent(&swap_chain)?;
-            target.SetRoot(&visual)?;
-            gpu.dcomp.Commit()?;
-            let mut surface = Surface { swap_chain, target_view: None, size, _target: target, _visual: visual };
+            let dcomp = match hwnd {
+                Some(hwnd) => {
+                    let target = gpu.dcomp.CreateTargetForHwnd(HWND(hwnd as *mut c_void), true)?;
+                    let visual = gpu.dcomp.CreateVisual()?;
+                    visual.SetContent(&swap_chain)?;
+                    target.SetRoot(&visual)?;
+                    gpu.dcomp.Commit()?;
+                    Some((target, visual))
+                }
+                None => None,
+            };
+            let mut surface = Surface { swap_chain, target_view: None, size, _dcomp: dcomp };
             surface.create_target_view(gpu)?;
             Ok(surface)
         }
+    }
+
+    pub fn swap_chain(&self) -> &IDXGISwapChain1 {
+        &self.swap_chain
     }
 
     fn create_target_view(&mut self, gpu: &Gpu) -> windows::core::Result<()> {
