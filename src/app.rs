@@ -1,6 +1,5 @@
 //! The launcher window: a search field over a sectioned result list, styled after Spotlight.
 
-use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -16,6 +15,7 @@ use crate::i18n::{t, tf};
 use crate::icons::{self, Icons};
 use crate::ime::Composition;
 use crate::item::{Action, Icon, Item, SysCmd, Tint, glyph};
+use crate::motion::Spring;
 use crate::online::{self, DictEntry};
 use crate::plugins::{self, Local};
 use crate::style::{self, ease_out, icon_font};
@@ -26,8 +26,13 @@ const ROW_H: f32 = 46.0;
 const HEADER_H: f32 = 28.0;
 const LIST_PAD: f32 = 6.0;
 const FOOTER_H: f32 = 34.0;
+/// The list is never taller than this: six and a half rows, so the cut-off row says there is more.
+const MAX_LIST_H: f32 = 6.5 * ROW_H;
+/// The scroll bar stays this long after the list last scrolled, then fades out over `SCROLLBAR_FADE_S`.
+const SCROLLBAR_HOLD_S: f32 = 0.8;
+const SCROLLBAR_FADE_S: f32 = 0.2;
 const SEARCH_ID: &str = "kitje-search";
-/// How long the window takes to fade in, and new rows to appear.
+/// How long the window takes to fade in.
 const FADE_S: f32 = 0.14;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -156,14 +161,22 @@ pub struct Kitje {
     sent_at: Instant,
     last_pointer: Option<Pos2>,
 
+    /// How far the list is scrolled, in points from its top.
+    scroll: f32,
+    /// When the list last scrolled by wheel or keyboard: shows the scroll bar.
+    scrolled_at: Option<Instant>,
+
     // Animation.
+    /// The window's height as last set, and the spring it follows.
     height: f32,
+    height_spring: Spring,
     shown_at: Instant,
     /// Shown as the welcome wizard's demonstration of the shortcut: labelled, hides by itself.
     demo: Option<Instant>,
-    /// When each row (by key) first appeared.
-    appeared: HashMap<String, Instant>,
+    /// Where the selection highlight is drawn, on screen.
     sel_y: Option<f32>,
+    /// The results changed: the highlight jumps to the selected row instead of sliding.
+    snap_sel: bool,
     last_frame: Instant,
     /// The acrylic grain, on composition glass.
     grain: Option<egui::TextureHandle>,
@@ -229,11 +242,14 @@ impl Kitje {
             startup_frames: 0,
             sent_at: Instant::now(),
             last_pointer: None,
+            scroll: 0.0,
+            scrolled_at: None,
             height: BAR_H,
+            height_spring: Spring::new(BAR_H),
             shown_at: Instant::now(),
             demo: None,
-            appeared: HashMap::new(),
             sel_y: None,
+            snap_sel: false,
             last_frame: Instant::now(),
             grain: None,
         }
@@ -260,11 +276,8 @@ impl Kitje {
         }
         self.sel_y = None;
         self.last_pointer = None;
-        // Rows already listed don't fade in again; the whole window fades instead.
-        let now = Instant::now() - Duration::from_secs(1);
-        for t in self.appeared.values_mut() {
-            *t = now;
-        }
+        self.scroll = 0.0;
+        self.scrolled_at = None;
         // Windows may have opened or closed since: refresh plugin results.
         if !self.query.trim().is_empty() {
             self.local = plugins::local(&self.query, &self.cfg);
@@ -381,6 +394,7 @@ impl Kitje {
             self.items.clear();
             self.rows.clear();
             self.selected = 0;
+            self.scroll = 0.0;
             return;
         }
         fn push_section(title: String, section: Vec<Item>, items: &mut Vec<Item>, rows: &mut Vec<Row>) {
@@ -521,17 +535,27 @@ impl Kitje {
         // Results arrive in stages; if the user already moved the selection, keep it on the same item.
         let keep = self.user_moved.then(|| self.items.get(self.selected).map(Item::key)).flatten();
         self.selected = keep.and_then(|k| items.iter().position(|i| i.key() == k)).unwrap_or(0);
-
-        let now = Instant::now();
-        let mut appeared = HashMap::with_capacity(items.len());
-        for it in &items {
-            let k = it.key();
-            let t = self.appeared.get(&k).copied().unwrap_or(now);
-            appeared.insert(k, t);
-        }
-        self.appeared = appeared;
         self.items = items;
         self.rows = rows;
+
+        // New content: no row animates; the highlight jumps, and the selected row stays in view.
+        self.snap_sel = true;
+        self.scroll = self.scroll.min(self.max_scroll());
+        self.reveal_selection();
+    }
+
+    /// Scroll as little as needed to show the selected row, with its section's header when it
+    /// is the first in its section. True if the list moved.
+    fn reveal_selection(&mut self) -> bool {
+        let Some(span) = selection_span(&self.rows, self.selected) else { return false };
+        let scroll = reveal(self.scroll, span, self.list_height().min(MAX_LIST_H));
+        let moved = scroll != self.scroll;
+        self.scroll = scroll;
+        moved
+    }
+
+    fn max_scroll(&self) -> f32 {
+        (self.list_height() - MAX_LIST_H).max(0.0)
     }
 
     fn activate(&mut self, index: usize, how: How) {
@@ -625,6 +649,10 @@ impl Kitje {
             self.selected = if down { (self.selected + 1) % n } else { (self.selected + n - 1) % n };
             self.user_moved = true;
             self.confirm = None;
+            // The list jumps; the highlight stays where it is on screen, or slides when it wraps.
+            if self.reveal_selection() {
+                self.scrolled_at = Some(Instant::now());
+            }
         }
         if enter_admin {
             self.activate(self.selected, How::Admin);
@@ -647,15 +675,16 @@ impl Kitje {
         }
     }
 
+    /// Height of all rows, as if nothing were scrolled or cut off.
     fn list_height(&self) -> f32 {
-        self.rows.iter().map(|r| if matches!(r, Row::Header(_)) { HEADER_H } else { ROW_H }).sum()
+        self.rows.iter().map(row_height).sum()
     }
 
     fn desired_height(&self) -> f32 {
         if self.rows.is_empty() {
             return BAR_H;
         }
-        BAR_H + 1.0 + LIST_PAD * 2.0 + self.list_height() + FOOTER_H
+        BAR_H + 1.0 + LIST_PAD * 2.0 + self.list_height().min(MAX_LIST_H) + FOOTER_H
     }
 
     fn searching(&self) -> bool {
@@ -762,10 +791,37 @@ impl Kitje {
         let pointer_moved = self.last_pointer.is_some() && pointer != self.last_pointer;
         self.last_pointer = pointer;
 
+        // The wheel scrolls the list, never the selection; the highlight moves with its row.
+        // Raw wheel events, not egui's smoothed delta: the list follows the wheel directly.
+        let line = ctx.options(|o| o.input_options.line_scroll_speed);
+        let wheel: f32 = ctx.input(|i| {
+            i.events
+                .iter()
+                .map(|e| match e {
+                    egui::Event::MouseWheel { unit, delta, .. } => match unit {
+                        egui::MouseWheelUnit::Point => delta.y,
+                        egui::MouseWheelUnit::Line => delta.y * line,
+                        egui::MouseWheelUnit::Page => delta.y * MAX_LIST_H,
+                    },
+                    _ => 0.0,
+                })
+                .sum()
+        });
+        if wheel != 0.0 && pointer.is_some_and(|p| list_clip.contains(p)) {
+            let scroll = (self.scroll - wheel).clamp(0.0, self.max_scroll());
+            if scroll != self.scroll {
+                if let Some(y) = self.sel_y.as_mut() {
+                    *y -= scroll - self.scroll;
+                }
+                self.scroll = scroll;
+                self.scrolled_at = Some(Instant::now());
+            }
+        }
+
         // Where the selected row is, for the sliding highlight.
         let left = full.left() + 8.0;
         let right = full.right() - 8.0;
-        let top = bar.bottom() + 1.0 + LIST_PAD;
+        let top = bar.bottom() + 1.0 + LIST_PAD - self.scroll;
         let mut y = top;
         let mut target_sel = None;
         for row in &self.rows {
@@ -782,7 +838,7 @@ impl Kitje {
         if let Some(ty) = target_sel {
             let dt = self.last_frame.elapsed().as_secs_f32().min(0.05);
             let cur = match self.sel_y {
-                Some(cur) if anim && (cur - ty).abs() > 0.5 => {
+                Some(cur) if anim && !self.snap_sel && (cur - ty).abs() > 0.5 => {
                     animating = true;
                     cur + (ty - cur) * (1.0 - (-dt * 28.0).exp())
                 }
@@ -792,8 +848,8 @@ impl Kitje {
             let rect = Rect::from_min_max(pos2(left, cur), pos2(right, cur + ROW_H));
             list_painter.rect_filled(rect, CornerRadius::same(row_radius), p.accent);
         }
+        self.snap_sel = false;
 
-        let now = Instant::now();
         let mut y = top;
         let mut clicked = None;
         let confirm = self.confirm.clone();
@@ -826,16 +882,7 @@ impl Kitje {
                         clicked = Some((i, ctx.input(|inp| inp.modifiers.ctrl)));
                     }
 
-                    // New rows fade in and slide up a little.
-                    let age = self.appeared.get(&item.key()).map(|t| now - *t).unwrap_or_default();
-                    let t = if anim { ease_out(age.as_secs_f32() / FADE_S) } else { 1.0 };
-                    if t < 1.0 {
-                        animating = true;
-                    }
-                    let mut rp = list_painter.clone();
-                    rp.multiply_opacity(t);
-                    let dy = (1.0 - t) * 6.0;
-
+                    let rp = &list_painter;
                     let selected = i == self.selected;
                     if !selected && resp.hovered() {
                         rp.rect_filled(rect, CornerRadius::same(row_radius), p.hover);
@@ -847,7 +894,7 @@ impl Kitje {
                     };
 
                     // Icon.
-                    let icon_center = pos2(rect.left() + 27.0, rect.center().y + dy);
+                    let icon_center = pos2(rect.left() + 27.0, rect.center().y);
                     let icon_rect = Rect::from_center_size(icon_center, vec2(30.0, 30.0));
                     match &item.icon {
                         Icon::Path(path, kind) => {
@@ -885,7 +932,7 @@ impl Kitje {
                     let text_left = rect.left() + 52.0;
                     let confirming = confirm.as_deref() == Some(item.key().as_str());
                     let hint = if selected { enter_hint(item, confirming) } else { String::new() };
-                    let hint_w = if hint.is_empty() { 0.0 } else { keycap_width(&rp, &hint) + 12.0 };
+                    let hint_w = if hint.is_empty() { 0.0 } else { keycap_width(rp, &hint) + 12.0 };
                     let max_w = rect.right() - 12.0 - hint_w - text_left;
                     let subtitle = if confirming {
                         tf("launcher.confirm", &[("title", &item.title)])
@@ -896,19 +943,48 @@ impl Kitje {
                     // Answers (calculator, currency) are shown big, like Spotlight does.
                     let answer = matches!(item.icon, Icon::Glyph(glyph::CALC | glyph::MONEY, _)) && matches!(item.action, Action::Copy(_));
                     let title_size = if answer { 18.0 } else { 14.5 };
-                    let title = one_line(&rp, &item.title, FontId::proportional(title_size), title_c, max_w);
+                    let title = one_line(rp, &item.title, FontId::proportional(title_size), title_c, max_w);
                     if subtitle.is_empty() {
-                        rp.galley(pos2(text_left, rect.center().y - title.size().y / 2.0 + dy), title, title_c);
+                        rp.galley(pos2(text_left, rect.center().y - title.size().y / 2.0), title, title_c);
                     } else {
-                        let sub = one_line(&rp, &subtitle, FontId::proportional(11.5), sub_color, max_w);
+                        let sub = one_line(rp, &subtitle, FontId::proportional(11.5), sub_color, max_w);
                         let (title_y, sub_y) = if answer { (1.5, 27.5) } else { (5.0, 25.5) };
-                        rp.galley(pos2(text_left, rect.top() + title_y + dy), title, title_c);
-                        rp.galley(pos2(text_left, rect.top() + sub_y + dy), sub, sub_color);
+                        rp.galley(pos2(text_left, rect.top() + title_y), title, title_c);
+                        rp.galley(pos2(text_left, rect.top() + sub_y), sub, sub_color);
                     }
                     if !hint.is_empty() {
-                        keycap(&rp, pos2(rect.right() - 12.0, rect.center().y), &hint, true, p);
+                        keycap(rp, pos2(rect.right() - 12.0, rect.center().y), &hint, true, p);
                     }
                 }
+            }
+        }
+
+        // Scroll bar: a thin pill right of the rows, only while the list scrolls.
+        let max_scroll = self.max_scroll();
+        if let Some(at) = self.scrolled_at.filter(|_| max_scroll > 0.0) {
+            let age = at.elapsed().as_secs_f32();
+            let alpha = if age < SCROLLBAR_HOLD_S {
+                ctx.request_repaint_after(Duration::from_secs_f32(SCROLLBAR_HOLD_S - age));
+                1.0
+            } else if anim {
+                1.0 - (age - SCROLLBAR_HOLD_S) / SCROLLBAR_FADE_S
+            } else {
+                0.0
+            };
+            if alpha > 0.0 {
+                if age >= SCROLLBAR_HOLD_S {
+                    animating = true;
+                }
+                let track = Rect::from_min_max(
+                    pos2(full.right() - 7.0, list_clip.top() + LIST_PAD),
+                    pos2(full.right() - 3.0, list_clip.bottom() - LIST_PAD),
+                );
+                let thumb_h = (track.height() * MAX_LIST_H / self.list_height()).clamp(24.0_f32.min(track.height()), track.height());
+                let thumb_top = track.top() + (track.height() - thumb_h) * self.scroll / max_scroll;
+                let thumb = Rect::from_min_size(pos2(track.left(), thumb_top), vec2(track.width(), thumb_h));
+                list_painter.rect_filled(thumb, CornerRadius::same(2), p.dim.gamma_multiply(0.55 * alpha));
+            } else {
+                self.scrolled_at = None;
             }
         }
 
@@ -952,6 +1028,37 @@ impl Kitje {
         if animating {
             ctx.request_repaint();
         }
+    }
+}
+
+fn row_height(row: &Row) -> f32 {
+    if matches!(row, Row::Header(_)) { HEADER_H } else { ROW_H }
+}
+
+/// Where to show the item at `index`, in points from the top of the list: its row, from its
+/// section's header when it is the section's first.
+fn selection_span(rows: &[Row], index: usize) -> Option<(f32, f32)> {
+    let mut y = 0.0;
+    let mut header_top = None;
+    for row in rows {
+        match *row {
+            Row::Header(_) => header_top = Some(y),
+            Row::Item(i) if i == index => return Some((header_top.unwrap_or(y), y + ROW_H)),
+            Row::Item(_) => header_top = None,
+        }
+        y += row_height(row);
+    }
+    None
+}
+
+/// The scroll offset nearest `scroll` that shows all of `span` in a view `view_h` tall.
+fn reveal(scroll: f32, (top, bottom): (f32, f32), view_h: f32) -> f32 {
+    if top < scroll {
+        top
+    } else if bottom > scroll + view_h {
+        (bottom - view_h).min(top)
+    } else {
+        scroll
     }
 }
 
@@ -1099,25 +1206,30 @@ impl Kitje {
         self.receive();
         crate::trace(&format!("frame {:.1} ms", frame_start.elapsed().as_secs_f64() * 1000.0));
 
-        // Grow and shrink smoothly towards the height the list needs. Under eframe the size
-        // stays put while the IME is composing (workaround for egui#9308, see `ime`); the list
-        // is clipped above the footer until the text is committed. Without animations the size
-        // changes in one step, which never triggers the bug. kitje's own loop
-        // (`window_loop`) has no such bug, so there the window follows the pinyin.
-        let target = if self.cfg.animations && self.hold_height_while_composing && self.composition.is_composing() {
-            self.height
-        } else {
-            self.desired_height()
-        };
+        // Grow and shrink on a spring towards the height the list needs, overshooting a little.
+        // Under eframe the size stays put while the IME is composing (workaround for egui#9308,
+        // see `ime`); the list is clipped above the footer until the text is committed. Without
+        // animations the size changes in one step, which never triggers the bug. kitje's own
+        // loop (`window_loop`) has no such bug, so there the window follows the pinyin.
         let dt = self.last_frame.elapsed().as_secs_f32().min(0.05);
         self.last_frame = Instant::now();
-        let next = if self.cfg.animations && (target - self.height).abs() > 1.0 {
-            ctx.request_repaint();
-            self.height + (target - self.height) * (1.0 - (-dt * 22.0).exp())
+        let desired = self.desired_height();
+        let spring = &mut self.height_spring;
+        if !self.cfg.animations {
+            spring.snap(desired);
+        } else if self.hold_height_while_composing && self.composition.is_composing() {
+            spring.snap(self.height);
         } else {
-            target
-        };
-        let next = next.round();
+            spring.set_target(desired);
+            if spring.step(dt) {
+                ctx.request_repaint();
+            }
+            // Never cut into the search bar, even on the bounce.
+            if spring.value() < BAR_H {
+                spring.snap(BAR_H);
+            }
+        }
+        let next = spring.value().round();
         if (next - self.height).abs() >= 1.0 {
             self.height = next;
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(self.cfg.width, next)));
@@ -1131,5 +1243,48 @@ fn win_ctx() -> Option<egui::Context> {
 
 thread_local! {
     static WIN_CTX: std::cell::RefCell<Option<egui::Context>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two sections: "Top" with item 0, "Files" with items 1..=n.
+    fn rows(n: usize) -> Vec<Row> {
+        let mut rows = vec![Row::Header("Top".into()), Row::Item(0), Row::Header("Files".into())];
+        rows.extend((1..=n).map(Row::Item));
+        rows
+    }
+
+    #[test]
+    fn the_first_item_of_a_section_brings_its_header() {
+        let rows = rows(10);
+        assert_eq!(selection_span(&rows, 0), Some((0.0, HEADER_H + ROW_H)));
+        let files = HEADER_H + ROW_H;
+        assert_eq!(selection_span(&rows, 1), Some((files, files + HEADER_H + ROW_H)));
+        let second = files + HEADER_H + ROW_H;
+        assert_eq!(selection_span(&rows, 2), Some((second, second + ROW_H)));
+        assert_eq!(selection_span(&rows, 11), None);
+    }
+
+    #[test]
+    fn reveal_scrolls_as_little_as_it_can() {
+        // Already in view: stays.
+        assert_eq!(reveal(10.0, (20.0, 60.0), 100.0), 10.0);
+        // Below: its bottom lines up with the view's.
+        assert_eq!(reveal(0.0, (150.0, 196.0), 100.0), 96.0);
+        // Above: its top lines up with the view's.
+        assert_eq!(reveal(96.0, (28.0, 74.0), 100.0), 28.0);
+        // Taller than the view: its top wins.
+        assert_eq!(reveal(0.0, (150.0, 300.0), 100.0), 150.0);
+    }
+
+    #[test]
+    fn the_list_is_capped_at_six_and_a_half_rows() {
+        let tall: f32 = rows(20).iter().map(row_height).sum();
+        assert!(tall > MAX_LIST_H);
+        let short: f32 = rows(2).iter().map(row_height).sum();
+        assert!(short < MAX_LIST_H);
+    }
 }
 
