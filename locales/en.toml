@@ -273,6 +273,7 @@ uninstalled = "Everything is gone; it may have been uninstalled"
 click = "Click here to open the Everything troubleshooter."
 
 [welcome]
+checking = "Checking…"
 title = "Welcome guide"
 back = "Back"
 next = "Next"
@@ -339,6 +340,7 @@ wx = "Find 微信 by its pinyin initials"
 calc = "Calculate"
 dict = "Look up a word"
 shell = "Run a command"
+web = "Search the web"
 
 [welcome.done]
 title = "You're all set"

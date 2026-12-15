@@ -71,6 +71,87 @@ pub fn powertoys_run_active() -> bool {
     running && file.and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|json| powertoys_run_enabled(&json))
 }
 
+/// One card on the "try it" page: what it types into the launcher, and the key of the grey
+/// line under it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Example {
+    pub input: String,
+    pub label: &'static str,
+}
+
+/// The four example cards for the interface language `lang` and the settings: `wx` (WeChat
+/// by its pinyin initials) only in Chinese, the dictionary only when it is on.
+pub fn examples(lang: &str, cfg: &Config) -> Vec<Example> {
+    let ex = |input: String, label| Example { input, label };
+    let mut all = vec![ex("chrome".into(), "welcome.try.chrome")];
+    if lang == "zh" {
+        all.push(ex("wx".into(), "welcome.try.wx"));
+    }
+    all.push(ex("12*3".into(), "welcome.try.calc"));
+    if cfg.dictionary {
+        all.push(ex(format!("{} apple", cfg.dictionary_prefix.trim()), "welcome.try.dict"));
+    }
+    all.push(ex(format!("{} ipconfig", cfg.shell_prefix.trim()), "welcome.try.shell"));
+    // Only three of the above in English or Dutch without the dictionary: a web search fills
+    // the fourth card.
+    all.push(ex(format!("{} kitje", cfg.default_engine), "welcome.try.web"));
+    all.truncate(4);
+    all
+}
+
+/// The keys of a shortcut ("Alt+Space") as Windows virtual-key codes, one group per key: the
+/// shortcut is held when one key of every group is down (either Windows key). None for a key
+/// the shortcut page cannot watch.
+pub fn hotkey_keys(hotkey: &str) -> Option<Vec<Vec<u16>>> {
+    let key = |name: &str| -> Option<Vec<u16>> {
+        let lower = name.to_ascii_lowercase();
+        let name = lower.strip_prefix("key").or_else(|| lower.strip_prefix("digit")).filter(|r| r.len() == 1).unwrap_or(&lower);
+        let vk = match name {
+            "ctrl" | "control" => 0x11,
+            "alt" => 0x12,
+            "shift" => 0x10,
+            "win" | "windows" | "super" | "meta" | "cmd" => return Some(vec![0x5B, 0x5C]),
+            "space" => 0x20,
+            "enter" | "return" => 0x0D,
+            "tab" => 0x09,
+            "esc" | "escape" => 0x1B,
+            "backspace" => 0x08,
+            "backquote" | "`" => 0xC0,
+            "minus" | "-" => 0xBD,
+            "equal" | "=" => 0xBB,
+            "comma" | "," => 0xBC,
+            "period" | "." => 0xBE,
+            "slash" | "/" => 0xBF,
+            "semicolon" | ";" => 0xBA,
+            "bracketleft" | "[" => 0xDB,
+            "bracketright" | "]" => 0xDD,
+            "backslash" | "\\" => 0xDC,
+            "quote" | "'" => 0xDE,
+            "left" | "arrowleft" => 0x25,
+            "up" | "arrowup" => 0x26,
+            "right" | "arrowright" => 0x27,
+            "down" | "arrowdown" => 0x28,
+            "home" => 0x24,
+            "end" => 0x23,
+            "pageup" => 0x21,
+            "pagedown" => 0x22,
+            "insert" => 0x2D,
+            "delete" => 0x2E,
+            n if n.len() == 1 && n.as_bytes()[0].is_ascii_alphanumeric() => n.as_bytes()[0].to_ascii_uppercase() as u16,
+            n => match n.strip_prefix('f').and_then(|d| d.parse::<u16>().ok()) {
+                Some(f @ 1..=24) => 0x70 + f - 1,
+                _ => return None,
+            },
+        };
+        Some(vec![vk])
+    };
+    let parts: Vec<&str> = hotkey.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return None;
+    }
+    parts.into_iter().map(key).collect()
+}
+
 /// "Hello" in each interface language.
 pub fn hello(lang: &str) -> &'static str {
     match lang {
@@ -152,6 +233,41 @@ mod tests {
         assert!(!powertoys_run_enabled(r#"{"enabled":{"ColorPicker":true}}"#), "not listed");
         assert!(!powertoys_run_enabled(""), "no file");
         assert!(!powertoys_run_enabled("{not json"), "broken file");
+    }
+
+    fn inputs(lang: &str, cfg: &Config) -> Vec<String> {
+        examples(lang, cfg).into_iter().map(|e| e.input).collect()
+    }
+
+    #[test]
+    fn examples_fit_the_language_and_the_dictionary() {
+        let zh = defaults_for("zh");
+        assert_eq!(inputs("zh", &zh), ["chrome", "wx", "12*3", "d apple"]);
+        let zh_no_dict = Config { dictionary: false, ..zh.clone() };
+        assert_eq!(inputs("zh", &zh_no_dict), ["chrome", "wx", "12*3", "> ipconfig"]);
+        let en_dict = Config { dictionary: true, ..defaults_for("en") };
+        assert_eq!(inputs("en", &en_dict), ["chrome", "12*3", "d apple", "> ipconfig"]);
+        // English and Dutch start without the dictionary: still four cards.
+        assert_eq!(inputs("en", &defaults_for("en")), ["chrome", "12*3", "> ipconfig", "g kitje"]);
+        assert_eq!(inputs("nl", &defaults_for("nl")), ["chrome", "12*3", "> ipconfig", "g kitje"]);
+        // The prefixes are the ones in the settings.
+        let own = Config { dictionary_prefix: "dict".into(), shell_prefix: "$".into(), dictionary: false, ..zh };
+        assert_eq!(inputs("zh", &Config { dictionary: true, ..own.clone() })[3], "dict apple");
+        assert_eq!(inputs("zh", &own)[3], "$ ipconfig");
+        assert!(examples("zh", &defaults_for("zh")).iter().all(|e| e.label.starts_with("welcome.try.")));
+    }
+
+    #[test]
+    fn shortcut_keys_as_virtual_keys() {
+        assert_eq!(hotkey_keys("Alt+Space"), Some(vec![vec![0x12], vec![0x20]]));
+        assert_eq!(hotkey_keys("ctrl + shift + k"), Some(vec![vec![0x11], vec![0x10], vec![0x4B]]));
+        assert_eq!(hotkey_keys("Win+S"), Some(vec![vec![0x5B, 0x5C], vec![0x53]]));
+        assert_eq!(hotkey_keys("Ctrl+Alt+F12"), Some(vec![vec![0x11], vec![0x12], vec![0x7B]]));
+        assert_eq!(hotkey_keys("Alt+Backquote"), Some(vec![vec![0x12], vec![0xC0]]));
+        assert_eq!(hotkey_keys("Ctrl+1"), Some(vec![vec![0x11], vec![0x31]]));
+        assert_eq!(hotkey_keys("Ctrl+KeyJ"), Some(vec![vec![0x11], vec![0x4A]]));
+        assert_eq!(hotkey_keys("Ctrl+Nonsense"), None);
+        assert_eq!(hotkey_keys(""), None);
     }
 
     #[test]

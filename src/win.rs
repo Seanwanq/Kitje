@@ -22,6 +22,8 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 static SHOW_PENDING: AtomicBool = AtomicBool::new(false);
+static SHOW_DEMO: AtomicBool = AtomicBool::new(false);
+static SHOW_QUERY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
 
 fn hwnd() -> Option<HWND> {
@@ -102,6 +104,24 @@ pub fn hide() {
 /// True once after each `show()`, so the UI can reset focus and selection.
 pub fn take_show_pending() -> bool {
     SHOW_PENDING.swap(false, Ordering::Relaxed)
+}
+
+/// Show the launcher as the welcome wizard's demonstration of the shortcut: labelled, and
+/// hiding again by itself.
+pub fn show_demo() {
+    SHOW_DEMO.store(true, Ordering::Relaxed);
+    show();
+}
+
+/// Show the launcher with `query` typed in (the welcome wizard's examples).
+pub fn show_with_query(query: String) {
+    *SHOW_QUERY.lock().unwrap() = Some(query);
+    show();
+}
+
+/// After a show: whether it is the demonstration, and the query to type in, if any.
+pub fn take_show_extras() -> (bool, Option<String>) {
+    (SHOW_DEMO.swap(false, Ordering::Relaxed), SHOW_QUERY.lock().unwrap().take())
 }
 
 unsafe fn force_foreground(h: HWND) {

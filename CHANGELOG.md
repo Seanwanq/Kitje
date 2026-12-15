@@ -14,7 +14,9 @@ release and fails if the tagged version has no section here.
 
 - Interface in Chinese, English and Dutch, following the Windows display language;
   Settings can switch it.
-- A welcome wizard on first run (tray menu → Welcome guide…) to choose the interface language.
+- A welcome wizard on first run (tray menu → Welcome guide…): interface language, the shortcut
+  (tried out on the spot, or changed when another program has it), getting Everything,
+  start-up, dictionary and currency switches, and examples to try.
 - System commands and Settings pages can be found by their name in any of the three languages.
 - Names with Chinese characters can be found by their pinyin.
 - The calculator follows the Windows decimal separator (a decimal comma where that is usual).

@@ -21,7 +21,8 @@ use crate::config::{self, Config};
 use crate::i18n::{self, Lang, t};
 use crate::item::glyph;
 use crate::style::{self, bold_font, ease_out, icon_font};
-use crate::{ipc, welcome, win};
+use crate::welcome_pages::{EverythingPage, Flow, HotkeyPage, PrefsPage};
+use crate::{ipc, welcome, welcome_pages, win};
 
 pub fn title() -> String {
     t("welcome.title")
@@ -91,7 +92,14 @@ enum Act {
     Language(Lang),
     Primary,
     Back,
+    /// "Without Everything" on the Everything page: fallback mode.
+    WithoutEverything,
 }
+
+const HOTKEY: usize = crate::welcome_watch::HOTKEY_PAGE;
+const EVERYTHING: usize = crate::welcome_watch::EVERYTHING_PAGE;
+const PREFS: usize = 3;
+const TRY: usize = 4;
 
 struct Wizard {
     cfg: Config,
@@ -111,6 +119,9 @@ struct Wizard {
     revealed: Option<Instant>,
     hover_lang: Option<Lang>,
     closing: Option<Instant>,
+    hotkey: HotkeyPage,
+    everything: EverythingPage,
+    prefs: PrefsPage,
 }
 
 impl Wizard {
@@ -128,6 +139,7 @@ impl Wizard {
         ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
         let system_lang = i18n::resolve("auto", &i18n::system_language());
         let carousel = welcome::greeting_order(system_lang.code());
+        ipc::send(ipc::Msg::WelcomePage(0));
         let mut greeting = Greeting::new();
         greeting.set(carousel[0]);
         Self {
@@ -146,13 +158,15 @@ impl Wizard {
             revealed: None,
             hover_lang: None,
             closing: None,
+            hotkey: HotkeyPage::new(),
+            everything: EverythingPage::new(),
+            prefs: PrefsPage::new(),
         }
     }
 
     /// Save the settings now, and have the running launcher pick them up.
-    fn save(&self) {
-        let _ = config::save(&self.cfg);
-        ipc::send(ipc::Msg::Reload);
+    fn save_settings(&self) {
+        welcome_pages::save(&self.cfg);
     }
 
     fn choose_language(&mut self, ctx: &egui::Context, lang: Lang) {
@@ -164,7 +178,7 @@ impl Wizard {
         if self.first_run {
             welcome::apply_language_defaults(&mut self.cfg, lang.code());
         }
-        self.save();
+        self.save_settings();
         i18n::set(lang);
         ctx.send_viewport_cmd(ViewportCommand::Title(title()));
     }
@@ -175,21 +189,42 @@ impl Wizard {
         }
     }
 
-    fn go(&mut self, by: isize) {
+    fn go(&mut self, ctx: &egui::Context, by: isize) {
         let next = self.page as isize + by;
         if !(0..welcome::PAGES as isize).contains(&next) {
             return;
         }
+        match self.page {
+            HOTKEY => self.hotkey.leave(),
+            EVERYTHING => self.everything.leave(),
+            _ => {}
+        }
         self.slide = Some((self.page, by.signum() as f32, Instant::now()));
         self.page = next as usize;
         self.page_at = Instant::now();
+        match self.page {
+            HOTKEY => self.hotkey.enter(ctx, &self.cfg),
+            EVERYTHING => self.everything.enter(ctx),
+            PREFS => self.prefs.enter(),
+            _ => {}
+        }
+        // The launcher demonstrates the shortcut on its page, and knows how far the user got.
+        ipc::send(ipc::Msg::WelcomePage(self.page));
     }
 
-    fn primary(&mut self) {
+    fn primary(&mut self, ctx: &egui::Context) {
         match self.page {
             0 if self.revealed.is_none() => self.reveal(),
-            p if p == welcome::PAGES - 1 => self.closing = Some(Instant::now()),
-            _ => self.go(1),
+            EVERYTHING => {
+                if self.everything.on_primary(&mut self.cfg) == Flow::Next {
+                    self.go(ctx, 1);
+                }
+            }
+            p if p == welcome::PAGES - 1 => {
+                ipc::send(ipc::Msg::WelcomePage(welcome::PAGES));
+                self.closing = Some(Instant::now());
+            }
+            _ => self.go(ctx, 1),
         }
     }
 
@@ -214,6 +249,11 @@ impl Wizard {
 
     fn primary_label(&self) -> (String, bool, bool) {
         // (text, enabled, arrow)
+        if self.page == EVERYTHING
+            && let Some(primary) = self.everything.primary()
+        {
+            return (primary.label, primary.enabled, primary.arrow);
+        }
         match self.page {
             0 => (t("welcome.continue"), self.revealed.is_some(), true),
             p if p == welcome::PAGES - 1 => (t("welcome.start"), true, false),
@@ -223,10 +263,23 @@ impl Wizard {
 
     /// One page, inside `rect`. `live` is false for the page sliding away: it is drawn, not used.
     fn draw_page(&mut self, ui: &mut Ui, page: usize, rect: Rect, live: bool, acts: &mut Vec<Act>) -> bool {
+        let p = self.palette;
         match page {
             0 => self.page_language(ui, rect, live, acts),
-            p if p == welcome::PAGES - 1 => self.page_done(ui, rect),
-            p => self.page_placeholder(ui, rect, p),
+            HOTKEY => self.hotkey.draw(ui, rect, live, &p, &mut self.cfg),
+            EVERYTHING => {
+                let (animating, skip) = self.everything.draw(ui, rect, live, &p);
+                if skip {
+                    acts.push(Act::WithoutEverything);
+                }
+                animating
+            }
+            PREFS => self.prefs.draw(ui, rect, live, &p, &mut self.cfg),
+            TRY => {
+                welcome_pages::draw_try(ui, rect, live, &p, self.lang.code(), &self.cfg);
+                false
+            }
+            _ => self.page_done(ui, rect),
         }
     }
 
@@ -257,7 +310,7 @@ impl Wizard {
             let selected = lang == self.lang;
             let mut hover = false;
             if live && pick > 0.5 {
-                let resp = ui.interact(row, egui::Id::new("kitje-welcome").with(("lang", i)), Sense::click());
+                let resp = ui.interact(row, egui::Id::unique("kitje-welcome").with(("lang", i)), Sense::click());
                 hover = resp.hovered();
                 if hover {
                     hovered = Some(lang);
@@ -322,13 +375,6 @@ impl Wizard {
         e < 0.75
     }
 
-    /// Pages filled in by later tickets: just the title for now.
-    fn page_placeholder(&mut self, ui: &mut Ui, rect: Rect, page: usize) -> bool {
-        let key = ["", "welcome.hotkey.title", "welcome.everything.title", "welcome.prefs.title", "welcome.try.title"][page.min(4)];
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, t(key), bold_font(22.0), self.palette.text);
-        false
-    }
-
     fn footer(&mut self, ui: &mut Ui, rect: Rect, acts: &mut Vec<Act>) -> bool {
         let p = &self.palette;
         let ctx = ui.ctx().clone();
@@ -344,7 +390,7 @@ impl Wizard {
         let mut widths = [0.0; welcome::PAGES];
         for (i, w) in widths.iter_mut().enumerate() {
             let target = if i == self.page { 20.0 } else { 6.0 };
-            *w = ctx.animate_value_with_time(egui::Id::new("kitje-welcome").with(("dot", i)), target, 0.25);
+            *w = ctx.animate_value_with_time(egui::Id::unique("kitje-welcome").with(("dot", i)), target, 0.25);
             animating |= (*w - target).abs() > 0.1;
         }
         let total: f32 = widths.iter().sum::<f32>() + 6.0 * (welcome::PAGES - 1) as f32;
@@ -383,7 +429,7 @@ impl eframe::App for Wizard {
         let full = ui.max_rect();
         ui.painter().rect_filled(full, CornerRadius::ZERO, self.palette.tint);
         // No title bar: drag the window by its background.
-        let drag = ui.interact(full, egui::Id::new("kitje-welcome").with("drag"), Sense::drag());
+        let drag = ui.interact(full, egui::Id::unique("kitje-welcome").with("drag"), Sense::drag());
         if drag.drag_started() {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
@@ -402,7 +448,7 @@ impl eframe::App for Wizard {
         let mut acts = Vec::new();
         if self.closing.is_none() {
             ctx.input_mut(|i| {
-                if i.consume_key(Modifiers::NONE, Key::Enter) {
+                if !self.hotkey.captures_keys() && i.consume_key(Modifiers::NONE, Key::Enter) {
                     acts.push(Act::Primary);
                 }
                 if self.page == 0 && self.revealed.is_some() {
@@ -459,10 +505,15 @@ impl eframe::App for Wizard {
                 Act::Language(lang) => self.choose_language(&ctx, lang),
                 Act::Primary => {
                     if self.primary_label().1 || self.page == 0 {
-                        self.primary();
+                        self.primary(&ctx);
                     }
                 }
-                Act::Back => self.go(-1),
+                Act::Back => self.go(&ctx, -1),
+                Act::WithoutEverything => {
+                    self.cfg.use_everything = false;
+                    self.save_settings();
+                    self.go(&ctx, 1);
+                }
             }
         }
         if animating || self.slide.is_some() {
@@ -589,6 +640,16 @@ pub(crate) enum Style {
     Ghost,
 }
 
+fn button_font(style: Style) -> FontId {
+    if style == Style::Primary { bold_font(14.0) } else { FontId::proportional(14.0) }
+}
+
+/// How wide `button` draws a button with this label and number of icons.
+pub(crate) fn button_width(ui: &Ui, label: &str, icons: usize, style: Style) -> f32 {
+    let g = ui.painter().layout_no_wrap(label.to_string(), button_font(style), Color32::WHITE);
+    g.size().x + 32.0 + 22.0 * icons as f32
+}
+
 /// A button 34 px high. `at` gives the height and either the left edge (`at.width()` 0 and a
 /// Ghost or Plain button) or, for a Primary button, the right edge (`at.left()`).
 pub(crate) fn button(
@@ -601,17 +662,15 @@ pub(crate) fn button(
     enabled: bool,
     p: &Palette,
 ) -> egui::Response {
-    let font = if style == Style::Primary { bold_font(14.0) } else { FontId::proportional(14.0) };
-    let g = ui.painter().layout_no_wrap(label.to_string(), font, Color32::WHITE);
-    let icon_w = |c: Option<char>| if c.is_some() { 22.0 } else { 0.0 };
-    let w = g.size().x + 32.0 + icon_w(before) + icon_w(after);
+    let g = ui.painter().layout_no_wrap(label.to_string(), button_font(style), Color32::WHITE);
+    let w = button_width(ui, label, before.is_some() as usize + after.is_some() as usize, style);
     let r = if style == Style::Primary {
         Rect::from_min_size(pos2(at.left() - w, at.top()), vec2(w, at.height()))
     } else {
         Rect::from_min_size(at.min, vec2(w, at.height()))
     };
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let resp = ui.interact(r, egui::Id::new("kitje-welcome").with(("button", label)), sense);
+    let resp = ui.interact(r, egui::Id::unique("kitje-welcome").with(("button", label)), sense);
     let hovered = enabled && resp.hovered();
     let pressed = enabled && resp.is_pointer_button_down_on();
     let (fill, line, fg) = match style {
@@ -651,7 +710,7 @@ pub fn open(first_run: bool) {
         if first_run {
             cmd.arg("--first-run");
         }
-        let _ = cmd.spawn();
+        crate::welcome_watch::start(&mut cmd);
     }
 }
 

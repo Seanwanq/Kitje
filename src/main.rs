@@ -28,7 +28,9 @@ mod tray;
 mod troubleshoot;
 mod troubleshoot_ui;
 mod welcome;
+mod welcome_pages;
 mod welcome_ui;
+mod welcome_watch;
 mod win;
 mod winlist;
 
@@ -141,9 +143,13 @@ fn main() {
         let lang = i18n::resolve("auto", &i18n::system_language());
         let _ = config::save(&welcome::defaults_for(lang.code()));
     }
-    autostart::fix_path();    // Starts Everything if needed, and notifies if something is wrong with it.
+    autostart::fix_path();
+    // Starts Everything if needed, and notifies if something is wrong with it.
     faults::check_in_background();
     let cfg = config::get();
+    if first_run {
+        welcome_watch::expect();
+    }
     tray::register_hotkey();
     let _tray = tray::create();
     ipc::listen(tray::reload);

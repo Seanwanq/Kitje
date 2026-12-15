@@ -748,18 +748,18 @@ fn keycap(ui: &mut Ui, c: &Colors, text: &str) {
     ui.painter().galley(r.center() - g.size() / 2.0, g, c.text);
 }
 
-fn win_key_down() -> bool {
+pub(crate) fn win_key_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN};
     unsafe { (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0 || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0 }
 }
 
-fn is_function_key(key: Key) -> bool {
+pub(crate) fn is_function_key(key: Key) -> bool {
     let n = key.name();
     n.len() >= 2 && n.starts_with('F') && n[1..].chars().all(|c| c.is_ascii_digit())
 }
 
 /// "Ctrl+Alt+K" from a key press, or None for a lone modifier.
-fn hotkey_text(key: Key, mods: egui::Modifiers) -> Option<String> {
+pub(crate) fn hotkey_text(key: Key, mods: egui::Modifiers) -> Option<String> {
     let name = match key {
         Key::Space => "Space".to_string(),
         Key::Enter => "Enter".to_string(),

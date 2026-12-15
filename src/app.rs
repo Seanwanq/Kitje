@@ -45,6 +45,7 @@ enum Row {
 }
 
 /// The launcher's colours; the welcome wizard uses them too.
+#[derive(Clone, Copy)]
 pub(crate) struct Palette {
     pub(crate) tint: Color32,
     pub(crate) text: Color32,
@@ -149,6 +150,8 @@ pub struct Kitje {
     // Animation.
     height: f32,
     shown_at: Instant,
+    /// Shown as the welcome wizard's demonstration of the shortcut: labelled, hides by itself.
+    demo: Option<Instant>,
     /// When each row (by key) first appeared.
     appeared: HashMap<String, Instant>,
     sel_y: Option<f32>,
@@ -209,6 +212,7 @@ impl Kitje {
             last_pointer: None,
             height: BAR_H,
             shown_at: Instant::now(),
+            demo: None,
             appeared: HashMap::new(),
             sel_y: None,
             last_frame: Instant::now(),
@@ -229,6 +233,11 @@ impl Kitje {
         self.selected = 0;
         self.confirm = None;
         self.shown_at = Instant::now();
+        let (demo, query) = win::take_show_extras();
+        self.demo = demo.then(Instant::now);
+        if let Some(query) = query {
+            self.query = query;
+        }
         self.sel_y = None;
         self.last_pointer = None;
         // Rows already listed don't fade in again; the whole window fades instead.
@@ -661,6 +670,15 @@ impl Kitje {
             p.dim,
         );
         let mut right_edge = bar.right() - 18.0;
+        if self.demo.is_some() {
+            // "This is what the shortcut opens", in the welcome wizard's demonstration.
+            let galley = painter.layout_no_wrap(t("welcome.hotkey.launcher_tag"), FontId::proportional(12.0), Color32::WHITE);
+            let w = galley.size().x + 20.0;
+            let tag = Rect::from_center_size(pos2(right_edge - w / 2.0, bar.center().y), vec2(w, 24.0));
+            painter.rect_filled(tag, CornerRadius::same(8), p.accent);
+            painter.galley(tag.center() - galley.size() / 2.0, galley, Color32::WHITE);
+            right_edge = tag.left() - 10.0;
+        }
         if let Some(mode) = &self.local.mode {
             let font = FontId::proportional(12.5);
             let galley = painter.layout_no_wrap(mode.clone(), font, p.accent);
@@ -1011,6 +1029,14 @@ impl eframe::App for Kitje {
 
         if win::take_show_pending() {
             self.on_show(&ctx);
+        }
+        if let Some(at) = self.demo {
+            if at.elapsed() >= Duration::from_millis(2600) {
+                self.demo = None;
+                win::hide();
+                return;
+            }
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
 
         // Hide when another window takes focus.

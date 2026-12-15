@@ -51,10 +51,13 @@ pub fn register_hotkey() {
         if let Some(old) = current.take() {
             let _ = manager.unregister(old);
         }
-        let first_time = NOTIFIED.with(|n| n.borrow().as_deref() != Some(wanted.as_str()));
+        // While the welcome wizard is open its shortcut page shows the problem instead; it
+        // reminds the user when the wizard closes early (`welcome_watch`).
+        let quiet = crate::welcome_watch::is_open();
+        let first_time = !quiet && NOTIFIED.with(|n| n.borrow().as_deref() != Some(wanted.as_str()));
         let Some(hotkey) = parse_hotkey(&wanted) else {
-            NOTIFIED.with(|n| *n.borrow_mut() = Some(wanted.clone()));
             if first_time {
+                NOTIFIED.with(|n| *n.borrow_mut() = Some(wanted.clone()));
                 notify::show(&tf("notify.hotkey_invalid", &[("hotkey", &wanted)]), &t("notify.hotkey_invalid_body"), OnClick::Settings { row: Some("hotkey".into()) });
             }
             return;
@@ -65,8 +68,8 @@ pub fn register_hotkey() {
                 NOTIFIED.with(|n| *n.borrow_mut() = None);
             }
             Err(_) => {
-                NOTIFIED.with(|n| *n.borrow_mut() = Some(wanted.clone()));
                 if first_time {
+                    NOTIFIED.with(|n| *n.borrow_mut() = Some(wanted.clone()));
                     notify::show(&tf("notify.hotkey_taken", &[("hotkey", &wanted)]), &t("notify.hotkey_taken_body"), OnClick::Settings { row: Some("hotkey".into()) });
                 }
             }
@@ -75,9 +78,28 @@ pub fn register_hotkey() {
 
     GlobalHotKeyEvent::set_event_handler(Some(|e: GlobalHotKeyEvent| {
         if e.state == HotKeyState::Pressed {
-            win::toggle();
+            if crate::welcome_watch::demonstrating() {
+                crate::welcome_watch::demonstrate();
+            } else {
+                win::toggle();
+            }
         }
     }));
+}
+
+/// The shortcut from the settings is registered.
+pub fn hotkey_registered() -> bool {
+    HOTKEYS.with(|cell| cell.borrow().as_ref().is_some_and(|(_, current)| current.is_some()))
+}
+
+/// The welcome wizard closed early: if the shortcut does not work, say so.
+pub fn notify_if_hotkey_broken() {
+    if hotkey_registered() {
+        return;
+    }
+    let hotkey = config::get().hotkey;
+    NOTIFIED.with(|n| *n.borrow_mut() = Some(hotkey));
+    notify::show(&t("welcome.hotkey.not_working"), &t("welcome.hotkey.not_working_body"), OnClick::Settings { row: Some("hotkey".into()) });
 }
 
 /// The menu items whose text or check mark changes after the settings change.

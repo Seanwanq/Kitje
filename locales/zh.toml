@@ -273,6 +273,7 @@ uninstalled = "找不到 Everything 了，可能被卸载了"
 click = "点这里打开 Everything 排查。"
 
 [welcome]
+checking = "正在检查…"
 title = "欢迎向导"
 back = "上一步"
 next = "下一步"
@@ -339,6 +340,7 @@ wx = "用拼音首字母找到“微信”"
 calc = "直接算"
 dict = "查单词"
 shell = "运行命令"
+web = "网页搜索"
 
 [welcome.done]
 title = "准备好了"
