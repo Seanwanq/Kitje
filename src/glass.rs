@@ -28,8 +28,14 @@ use windows::core::{GUID, HSTRING, Interface, PCWSTR, implement};use windows_num
 
 use crate::d3d::Gpu;
 
-/// The corner radius in points (at 100 % scaling).
+/// The corners' size in points (at 100 % scaling): as big as a circular corner of this radius.
 pub const RADIUS: f32 = 20.0;
+/// The corners are continuous (curvature rises from zero where they leave the straight edges,
+/// like iOS's), not circular: a quarter superellipse |x|³ + |y|³ = e³ whose extent `e` along
+/// each edge is 1.4 × RADIUS. At 45° it cuts in as far as the circle would (≈ 0.29 e = 0.41 r),
+/// so it looks the same size. 1.4 × 20 = 28 also fits the 60 pt collapsed launcher (≤ 30).
+const SMOOTH_EXTENT: f32 = 1.4;
+const SMOOTH_POWER: f32 = 3.0;
 /// The grain texture's side in pixels, and how strongly it is laid over the tint (acrylic's
 /// noise is at 2 %, which is 5 of 255).
 pub const GRAIN_SIDE: usize = 64;
@@ -74,26 +80,31 @@ pub struct MaskImage {
     pub inset: u32,
 }
 
-/// How much of the pixel at (x, y) lies inside a `side`-square with corners rounded by `r`,
-/// shrunk by `by` pixels on every side.
-fn coverage(x: u32, y: u32, side: f32, r: f32, by: f32) -> f32 {
-    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-    let (lo, hi) = (by, side - by);
-    let r = (r - by).max(0.0);
-    // Distance outside the straight edges, then around the corner circle.
-    let cx = px.clamp(lo + r, hi - r);
-    let cy = py.clamp(lo + r, hi - r);
-    let in_corner = (px - cx).abs() > 0.0 && (py - cy).abs() > 0.0;
-    let edge = if in_corner {
-        r - ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
-    } else {
-        // Inside a straight edge band: the distance to the nearest edge.
-        (px - lo).min(hi - px).min(py - lo).min(hi - py)
-    };
-    (edge + 0.5).clamp(0.0, 1.0)
+/// How far inside the edge of a `side`-square with continuous corners of extent `e` the point
+/// (px, py) is (negative outside), in pixels.
+fn depth(px: f32, py: f32, side: f32, e: f32) -> f32 {
+    let (dx, dy) = ((e - px).max(px - (side - e)), (e - py).max(py - (side - e)));
+    if dx <= 0.0 || dy <= 0.0 {
+        // Along a straight edge: the distance to the nearest edge.
+        return px.min(side - px).min(py).min(side - py);
+    }
+    // In a corner: the superellipse's implicit value over its gradient's length, which is the
+    // distance to the curve to first order (exact on the straight edges and the diagonal's
+    // direction, within a few hundredths of a pixel near the curve).
+    let n = SMOOTH_POWER;
+    let g = (dx.powf(n) + dy.powf(n)).powf(1.0 / n);
+    let grad = (dx.powf(n - 1.0).powi(2) + dy.powf(n - 1.0).powi(2)).sqrt() / g.powf(n - 1.0);
+    (e - g) / grad
 }
 
+/// How much of the pixel at (x, y) lies at least `by` pixels inside the shape.
+fn coverage(x: u32, y: u32, side: f32, e: f32, by: f32) -> f32 {
+    (depth(x as f32 + 0.5, y as f32 + 0.5, side, e) - by + 0.5).clamp(0.0, 1.0)
+}
+
+/// The mask for corners as big as circular ones of `radius` pixels (see `SMOOTH_EXTENT`).
 pub fn mask_image(radius: f32, stroke: Option<f32>) -> MaskImage {
+    let radius = radius * SMOOTH_EXTENT;
     let inset = radius.ceil().max(1.0) as u32;
     let side = inset * 2 + 2;
     let mut pixels = Vec::with_capacity((side * side * 4) as usize);
@@ -353,23 +364,37 @@ mod tests {
     #[test]
     fn mask_rounds_the_corners_and_fills_the_rest() {
         let m = mask_image(20.0, None);
-        assert_eq!((m.side, m.inset), (42, 20));
+        let mid = m.side / 2;
         assert_eq!(alpha(&m, 0, 0), 0, "the very corner is cut away");
         assert_eq!(alpha(&m, m.side - 1, m.side - 1), 0, "every corner");
-        assert_eq!(alpha(&m, 0, 21), 255, "the straight edge is solid");
-        assert_eq!(alpha(&m, 21, 21), 255, "the middle is solid");
-        // On row 10 the curve is 20 - √(20² - 9.5²) ≈ 2.4 px in: pixel 2 is partly covered.
+        assert_eq!(alpha(&m, 0, mid), 255, "the straight edge is solid");
+        assert_eq!(alpha(&m, mid, mid), 255, "the middle is solid");
+        // On row 10 the curve is 28 - ∛(28³ - 17.5³) ≈ 2.5 px in: pixel 2 is partly covered.
         let soft = alpha(&m, 2, 10);
         assert!(soft > 0 && soft < 255, "anti-aliased edge, got {soft}");
         assert_eq!((alpha(&m, 0, 10), alpha(&m, 4, 10)), (0, 255));
     }
 
     #[test]
+    fn corner_eases_into_the_straight_edge() {
+        let m = mask_image(20.0, None);
+        // A circular 20 px corner is straight again by row 20; a continuous one still curves in
+        // there (by about 0.2 px), so the edge's first pixel is only partly covered.
+        let a = alpha(&m, 0, 20);
+        assert!(a > 0 && a < 255, "row 20 still curving, got {a}");
+        // Yet it looks as big as the circle: along the diagonal it cuts in about 20·(√2−1) ≈ 8.3 px,
+        // so the pixel 4 in on the diagonal (centre ≈ 6.4 px from the corner) is outside.
+        assert_eq!(alpha(&m, 4, 4), 0, "diagonal cut");
+        assert_eq!(alpha(&m, 7, 7), 255, "inside past the cut");
+    }
+
+    #[test]
     fn ring_is_a_hairline_along_the_edge() {
         let m = mask_image(20.0, Some(1.0));
-        assert_eq!(alpha(&m, 0, 21), 255, "the outer pixel of a straight edge");
-        assert_eq!(alpha(&m, 1, 21), 0, "one pixel wide");
-        assert_eq!(alpha(&m, 21, 21), 0, "hollow inside");
+        let mid = m.side / 2;
+        assert_eq!(alpha(&m, 0, mid), 255, "the outer pixel of a straight edge");
+        assert_eq!(alpha(&m, 1, mid), 0, "one pixel wide");
+        assert_eq!(alpha(&m, mid, mid), 0, "hollow inside");
         assert_eq!(alpha(&m, 0, 0), 0, "nothing outside the corner");
         assert!(alpha(&m, 6, 6) > 0, "follows the curve");
     }
