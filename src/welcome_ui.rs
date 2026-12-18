@@ -20,7 +20,7 @@ use crate::app::Palette;
 use crate::config::{self, Config};
 use crate::everything::Kind;
 use crate::i18n::{self, Lang, t};
-use crate::icons::Icons;
+use crate::icons::{self, Icons};
 use crate::item::glyph;
 use crate::style::{self, bold_font, ease_out, icon_font};
 use crate::welcome_pages::{EverythingPage, Flow, HotkeyPage, PrefsPage};
@@ -48,6 +48,11 @@ const ICON_GAP: f32 = 12.0;
 const GREETING_H: f32 = 48.0;
 /// The window fades out after "Start using kitje".
 const CLOSE: f32 = 0.25;
+
+/// kitje's icon on page 1, in physical pixels, so the shell gives it at the size it is drawn.
+fn icon_px(pixels_per_point: f32) -> u32 {
+    (ICON * pixels_per_point).round() as u32
+}
 
 /// The greeting on page 1: the old word slides up and out, the new one comes in from below.
 struct Greeting {
@@ -207,8 +212,7 @@ impl Wizard {
 
     /// kitje's icon at ICON points, or None while the shell is still loading it (or has none).
     fn icon(&mut self, pixels_per_point: f32) -> Option<egui::TextureId> {
-        let px = (ICON * pixels_per_point).round() as u32;
-        self.icons.get(&self.exe, Kind::File, px)
+        self.icons.get(&self.exe, Kind::File, icon_px(pixels_per_point))
     }
 
     /// The language list can be used once it has mostly faded in.
@@ -359,13 +363,15 @@ impl Wizard {
     }
 
     /// kitje's icon, ICON points square, centred on `center`; it fades and grows in with `k`.
-    /// Nothing while the shell is still loading it.
+    /// Nothing while the shell is still loading it. Once grown it sits on whole physical pixels,
+    /// so it is not scaled on the GPU (issue #8).
     fn draw_icon(&mut self, ui: &Ui, center: Pos2, k: f32) {
         let ppp = ui.ctx().pixels_per_point();
-        let px = (ICON * ppp).round() as u32;
         let Some(tex) = self.icon(ppp) else { return };
-        let side = px as f32 / ppp * (0.9 + 0.1 * k);
-        let r = Rect::from_center_size(center, vec2(side, side));
+        let mut r = icons::pixel_rect(center, icon_px(ppp), ppp);
+        if k < 1.0 {
+            r = Rect::from_center_size(r.center(), r.size() * (0.9 + 0.1 * k));
+        }
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         ui.painter().image(tex, r, uv, Color32::WHITE.gamma_multiply(k));
     }

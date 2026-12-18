@@ -33,7 +33,13 @@ pub fn pixel_size(pixels_per_point: f32) -> u32 {
 /// Where to draw an icon centred near `center`: exactly `pixel_size` physical pixels square,
 /// starting on a physical pixel, so the texture maps 1:1 onto the screen.
 pub fn icon_rect(center: Pos2, pixels_per_point: f32) -> Rect {
-    let side = pixel_size(pixels_per_point) as f32 / pixels_per_point;
+    pixel_rect(center, pixel_size(pixels_per_point), pixels_per_point)
+}
+
+/// Where to draw an icon of `px` physical pixels centred near `center`, starting on a physical
+/// pixel, so the texture maps 1:1 onto the screen (`icon_rect` for any size).
+pub fn pixel_rect(center: Pos2, px: u32, pixels_per_point: f32) -> Rect {
+    let side = px as f32 / pixels_per_point;
     let min = center - vec2(side, side) / 2.0;
     let snap = |v: f32| (v * pixels_per_point).round() / pixels_per_point;
     Rect::from_min_size(Pos2::new(snap(min.x), snap(min.y)), vec2(side, side))
@@ -235,6 +241,18 @@ mod tests {
                 }
                 // Snapping moves each edge by at most half a physical pixel.
                 assert!((r.center() - center).length() < 1.0 / ppp, "moved too far");
+            }
+        }
+    }
+
+    #[test]
+    fn pixel_rect_covers_whole_physical_pixels_at_any_size() {
+        for ppp in [1.0f32, 1.25, 1.5, 1.75] {
+            let px = (72.0 * ppp).round() as u32;
+            let r = pixel_rect(pos2(280.0, 123.3), px, ppp);
+            assert!((r.width() * ppp - px as f32).abs() < 1e-3, "width at {ppp}");
+            for v in [r.min.x * ppp, r.min.y * ppp] {
+                assert!((v - v.round()).abs() < 1e-3, "{v} not on a pixel at {ppp}");
             }
         }
     }
