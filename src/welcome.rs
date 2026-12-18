@@ -65,13 +65,15 @@ const INTRO_ICON: f32 = 0.25;
 const INTRO_HOLD: f32 = 0.40;
 /// How long it takes to move up.
 const INTRO_RISE: f32 = 0.45;
-/// When the greeting and the list start to fade in, and how long that takes.
+// When the greeting and the list start to fade in, and how long that takes.
 const INTRO_GREETING: f32 = 0.55;
 const INTRO_LIST: f32 = 0.65;
 const INTRO_FADE: f32 = 0.30;
 /// When the entrance is over.
 pub const INTRO_END: f32 = INTRO_LIST + INTRO_FADE;
 
+/// Where page 1's entrance is `t` seconds into it: the icon fades in and holds, then rises
+/// while the greeting and then the list fade in. All of it is 1 from INTRO_END on.
 pub fn intro(t: f32) -> Intro {
     let ease = crate::style::ease_out;
     Intro {

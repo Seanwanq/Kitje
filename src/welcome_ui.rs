@@ -42,7 +42,7 @@ const SLIDE_DX: f32 = 36.0;
 const SLIDE_OUT: f32 = 0.18;
 const SLIDE_IN: f32 = 0.26;
 const SLIDE_DELAY: f32 = 0.04;
-/// Page 1: kitje's icon (points square), the space under it, and the greeting's line.
+// Page 1: kitje's icon (points square), the space under it, and the greeting's line.
 const ICON: f32 = 72.0;
 const ICON_GAP: f32 = 12.0;
 const GREETING_H: f32 = 48.0;
@@ -305,7 +305,10 @@ impl Wizard {
         const ROW_H: f32 = 46.0;
         const GAP: f32 = 3.0;
         let rows = Lang::ALL.len() as f32;
-        let block = ICON + ICON_GAP + GREETING_H + 18.0 + 14.0 + rows * ROW_H + (rows - 1.0) * GAP + 12.0 + 16.0;
+        let list_h = rows * ROW_H + (rows - 1.0) * GAP;
+        // From the top of the icon to the bottom of the greeting's line.
+        let head = ICON + ICON_GAP + GREETING_H;
+        let block = head + 18.0 + 14.0 + list_h + 12.0 + 16.0;
         let middle = rect.top() + 24.0 + (rect.height() - 24.0) / 2.0;
         let top = middle - block / 2.0;
         let cx = rect.center().x;
@@ -314,12 +317,12 @@ impl Wizard {
 
         let mut gp = painter.clone();
         gp.multiply_opacity(intro.greeting);
-        let greeting_y = top + ICON + ICON_GAP + GREETING_H / 2.0 + 10.0 * (1.0 - intro.greeting);
+        let greeting_y = top + head - GREETING_H / 2.0 + 10.0 * (1.0 - intro.greeting);
         animating |= self.greeting.draw(&gp, pos2(cx, greeting_y), 34.0, p.text);
 
         let mut pp = painter.clone();
         pp.multiply_opacity(intro.list);
-        let y = top + ICON + ICON_GAP + GREETING_H + 10.0 * (1.0 - intro.list);
+        let y = top + head + 10.0 * (1.0 - intro.list);
         pp.text(pos2(cx, y + 9.0), Align2::CENTER_CENTER, t("welcome.language.title"), FontId::proportional(13.0), p.dim);
         let list_top = y + 18.0 + 14.0;
         for (i, lang) in Lang::ALL.into_iter().enumerate() {
@@ -357,7 +360,7 @@ impl Wizard {
                 chip(&pp, pos2(row.right() - 14.0, row.center().y), &t("welcome.language.system"), bg, line, text);
             }
         }
-        let hint_y = list_top + rows * ROW_H + (rows - 1.0) * GAP + 12.0 + 8.0;
+        let hint_y = list_top + list_h + 12.0 + 8.0;
         pp.text(pos2(cx, hint_y), Align2::CENTER_CENTER, t("welcome.language.hint"), FontId::proportional(12.0), p.dim);
         animating
     }
