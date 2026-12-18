@@ -18,7 +18,9 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::app::Palette;
 use crate::config::{self, Config};
+use crate::everything::Kind;
 use crate::i18n::{self, Lang, t};
+use crate::icons::{self, Icons};
 use crate::item::glyph;
 use crate::style::{self, bold_font, ease_out, icon_font};
 use crate::welcome_pages::{EverythingPage, Flow, HotkeyPage, PrefsPage};
@@ -40,10 +42,17 @@ const SLIDE_DX: f32 = 36.0;
 const SLIDE_OUT: f32 = 0.18;
 const SLIDE_IN: f32 = 0.26;
 const SLIDE_DELAY: f32 = 0.04;
-/// The greeting shrinks and moves up while the language list appears.
-const REVEAL: f32 = 0.45;
+// Page 1: kitje's icon (points square), the space under it, and the greeting's line.
+const ICON: f32 = 72.0;
+const ICON_GAP: f32 = 12.0;
+const GREETING_H: f32 = 48.0;
 /// The window fades out after "Start using kitje".
 const CLOSE: f32 = 0.25;
+
+/// kitje's icon on page 1, in physical pixels, so the shell gives it at the size it is drawn.
+fn icon_px(pixels_per_point: f32) -> u32 {
+    (ICON * pixels_per_point).round() as u32
+}
 
 /// The greeting on page 1: the old word slides up and out, the new one comes in from below.
 struct Greeting {
@@ -64,11 +73,6 @@ impl Greeting {
             self.shown = word;
             self.since = Instant::now();
         }
-    }
-
-    /// How long a change takes to settle.
-    fn duration(&self) -> f32 {
-        if self.prev.is_empty() { 0.30 } else { 0.46 }
     }
 
     /// Draws the greeting centred on `center`. True while it is still moving.
@@ -112,12 +116,13 @@ struct Wizard {
     /// The page being left, the direction (+1 forward, −1 back) and when it started.
     slide: Option<(usize, f32, Instant)>,
     greeting: Greeting,
-    /// Greetings shown before the language list appears, and which one is showing.
-    carousel: Vec<&'static str>,
-    step: usize,
-    step_at: Instant,
-    revealed: Option<Instant>,
-    hover_lang: Option<Lang>,
+    /// The first frame, and how long after it kitje's icon was first there: page 1's entrance
+    /// waits for the icon, a little (`welcome::intro_time`).
+    opened: Option<Instant>,
+    icon_at: Option<f32>,
+    /// kitje's own icon, from the shell, for the entrance.
+    icons: Icons,
+    exe: String,
     closing: Option<Instant>,
     hotkey: HotkeyPage,
     everything: EverythingPage,
@@ -147,13 +152,14 @@ impl Wizard {
         let blur = win::style_window(dark);
         ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
         let system_lang = i18n::resolve("auto", &i18n::system_language());
-        let carousel = welcome::greeting_order(system_lang.code());
         ipc::send(ipc::Msg::WelcomePage(0));
+        let lang = i18n::current();
         let mut greeting = Greeting::new();
-        greeting.set(carousel[0]);
+        greeting.set(lang.code());
+        let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         Self {
             first_run,
-            lang: i18n::current(),
+            lang,
             system_lang,
             palette: Palette::new(dark, blur),
             cfg,
@@ -161,11 +167,10 @@ impl Wizard {
             page_at: Instant::now(),
             slide: None,
             greeting,
-            carousel,
-            step: 0,
-            step_at: Instant::now(),
-            revealed: None,
-            hover_lang: None,
+            opened: None,
+            icon_at: None,
+            icons: Icons::new(ctx.clone()),
+            exe,
             closing: None,
             hotkey: HotkeyPage::new(),
             everything: EverythingPage::new(),
@@ -191,12 +196,28 @@ impl Wizard {
         self.save_settings();
         i18n::set(lang);
         ctx.send_viewport_cmd(ViewportCommand::Title(title()));
+        // Only a choice (click or arrow key) changes the greeting, not hovering.
+        self.greeting.set(lang.code());
     }
 
-    fn reveal(&mut self) {
-        if self.revealed.is_none() {
-            self.revealed = Some(Instant::now());
-        }
+    /// How far into page 1's entrance it is, in seconds (`welcome::intro_time`).
+    fn intro_elapsed(&self) -> f32 {
+        self.opened.map_or(0.0, |at| welcome::intro_time(at.elapsed().as_secs_f32(), self.icon_at))
+    }
+
+    /// Page 1's entrance now (all done about a second after the icon is there).
+    fn intro(&self) -> welcome::Intro {
+        welcome::intro(self.intro_elapsed())
+    }
+
+    /// kitje's icon at ICON points, or None while the shell is still loading it (or has none).
+    fn icon(&mut self, pixels_per_point: f32) -> Option<egui::TextureId> {
+        self.icons.get(&self.exe, Kind::File, icon_px(pixels_per_point))
+    }
+
+    /// The language list can be used once it has mostly faded in.
+    fn list_ready(&self) -> bool {
+        self.intro().list > 0.5
     }
 
     fn go(&mut self, ctx: &egui::Context, by: isize) {
@@ -224,7 +245,6 @@ impl Wizard {
 
     fn primary(&mut self, ctx: &egui::Context) {
         match self.page {
-            0 if self.revealed.is_none() => self.reveal(),
             EVERYTHING => {
                 if self.everything.on_primary(&mut self.cfg) == Flow::Next {
                     self.go(ctx, 1);
@@ -238,25 +258,6 @@ impl Wizard {
         }
     }
 
-    /// Before the language list appears: greet in each language in turn.
-    fn run_carousel(&mut self) -> bool {
-        if self.revealed.is_some() {
-            return false;
-        }
-        let last = self.step + 1 == self.carousel.len();
-        let hold = if last { 0.30 } else { 1.10 };
-        if self.step_at.elapsed().as_secs_f32() >= self.greeting.duration() + hold {
-            if last {
-                self.reveal();
-            } else {
-                self.step += 1;
-                self.step_at = Instant::now();
-                self.greeting.set(self.carousel[self.step]);
-            }
-        }
-        true
-    }
-
     fn primary_label(&self) -> (String, bool, bool) {
         // (text, enabled, arrow)
         if self.page == EVERYTHING
@@ -265,7 +266,7 @@ impl Wizard {
             return (primary.label, primary.enabled, primary.arrow);
         }
         match self.page {
-            0 => (t("welcome.continue"), self.revealed.is_some(), true),
+            0 => (t("welcome.continue"), true, true),
             p if p == welcome::PAGES - 1 => (t("welcome.start"), true, false),
             _ => (t("welcome.next"), true, true),
         }
@@ -294,37 +295,43 @@ impl Wizard {
     }
 
     fn page_language(&mut self, ui: &mut Ui, rect: Rect, live: bool, acts: &mut Vec<Act>) -> bool {
-        let p = &self.palette;
+        let p = self.palette;
         let painter = ui.painter().clone();
-        let since_reveal = self.revealed.map(|at| at.elapsed().as_secs_f32());
-        let rk = since_reveal.map(|e| ease_out(e / REVEAL)).unwrap_or(0.0);
-        let pick = since_reveal.map(|e| ease_out((e - 0.1) / 0.35)).unwrap_or(0.0);
-        let mut animating = since_reveal.is_some_and(|e| e < 0.45);
+        let intro = self.intro();
+        let ready = self.list_ready();
+        let mut animating = self.intro_elapsed() < welcome::INTRO_END;
 
-        // Greeting (72) + title (18) + 14 + three rows + 12 + hint (16), centred.
+        // Icon + greeting + title + the rows + hint, centred; the icon starts in the middle.
         const ROW_H: f32 = 46.0;
         const GAP: f32 = 3.0;
-        let block = 72.0 + 18.0 + 14.0 + 3.0 * ROW_H + 2.0 * GAP + 12.0 + 16.0;
-        let top = rect.top() + 24.0 + ((rect.height() - 24.0) - block) / 2.0;
+        let rows = Lang::ALL.len() as f32;
+        let list_h = rows * ROW_H + (rows - 1.0) * GAP;
+        // From the top of the icon to the bottom of the greeting's line.
+        let head = ICON + ICON_GAP + GREETING_H;
+        let block = head + 18.0 + 14.0 + list_h + 12.0 + 16.0;
+        let middle = rect.top() + 24.0 + (rect.height() - 24.0) / 2.0;
+        let top = middle - block / 2.0;
         let cx = rect.center().x;
-        animating |= self.greeting.draw(&painter, pos2(cx, top + 36.0 - 14.0 * rk), 52.0 * (1.0 - 0.28 * rk), p.text);
+        let icon_y = middle + (top + ICON / 2.0 - middle) * intro.rise;
+        self.draw_icon(ui, pos2(cx, icon_y), intro.icon);
+
+        let mut gp = painter.clone();
+        gp.multiply_opacity(intro.greeting);
+        let greeting_y = top + head - GREETING_H / 2.0 + 10.0 * (1.0 - intro.greeting);
+        animating |= self.greeting.draw(&gp, pos2(cx, greeting_y), 34.0, p.text);
 
         let mut pp = painter.clone();
-        pp.multiply_opacity(pick);
-        let y = top + 72.0 + 10.0 * (1.0 - pick);
+        pp.multiply_opacity(intro.list);
+        let y = top + head + 10.0 * (1.0 - intro.list);
         pp.text(pos2(cx, y + 9.0), Align2::CENTER_CENTER, t("welcome.language.title"), FontId::proportional(13.0), p.dim);
         let list_top = y + 18.0 + 14.0;
-        let mut hovered = None;
         for (i, lang) in Lang::ALL.into_iter().enumerate() {
             let row = Rect::from_min_size(pos2(cx - 190.0, list_top + i as f32 * (ROW_H + GAP)), vec2(380.0, ROW_H));
             let selected = lang == self.lang;
             let mut hover = false;
-            if live && pick > 0.5 {
+            if live && ready {
                 let resp = ui.interact(row, egui::Id::unique("kitje-welcome").with(("lang", i)), Sense::click());
                 hover = resp.hovered();
-                if hover {
-                    hovered = Some(lang);
-                }
                 if resp.clicked() {
                     acts.push(Act::Language(lang));
                 }
@@ -353,12 +360,23 @@ impl Wizard {
                 chip(&pp, pos2(row.right() - 14.0, row.center().y), &t("welcome.language.system"), bg, line, text);
             }
         }
-        let hint_y = list_top + 3.0 * ROW_H + 2.0 * GAP + 12.0 + 8.0;
+        let hint_y = list_top + list_h + 12.0 + 8.0;
         pp.text(pos2(cx, hint_y), Align2::CENTER_CENTER, t("welcome.language.hint"), FontId::proportional(12.0), p.dim);
-        if live {
-            self.hover_lang = hovered;
-        }
         animating
+    }
+
+    /// kitje's icon, ICON points square, centred on `center`; it fades and grows in with `k`.
+    /// Nothing while the shell is still loading it. Once grown it sits on whole physical pixels,
+    /// so it is not scaled on the GPU (issue #8).
+    fn draw_icon(&mut self, ui: &Ui, center: Pos2, k: f32) {
+        let ppp = ui.ctx().pixels_per_point();
+        let Some(tex) = self.icon(ppp) else { return };
+        let mut r = icons::pixel_rect(center, icon_px(ppp), ppp);
+        if k < 1.0 {
+            r = Rect::from_center_size(r.center(), r.size() * (0.9 + 0.1 * k));
+        }
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter().image(tex, r, uv, Color32::WHITE.gamma_multiply(k));
     }
 
     fn page_done(&mut self, ui: &mut Ui, rect: Rect) -> bool {
@@ -472,16 +490,23 @@ impl Wizard {
             animating = true;
         }
 
+        // Page 1's entrance starts once kitje's icon is there (or has taken too long).
+        let opened = *self.opened.get_or_insert_with(Instant::now);
+        self.icons.poll(&ctx);
+        if self.icon_at.is_none() && self.icon(ctx.pixels_per_point()).is_some() {
+            self.icon_at = Some(opened.elapsed().as_secs_f32());
+        }
         let mut acts = Vec::new();
         if self.closing.is_none() {
+            let list_ready = self.list_ready();
             ctx.input_mut(|i| {
                 if !self.hotkey.captures_keys() && i.consume_key(Modifiers::NONE, Key::Enter) {
                     acts.push(Act::Primary);
                 }
-                if self.page == 0 && self.revealed.is_some() {
+                if self.page == 0 && list_ready {
                     let at = Lang::ALL.iter().position(|&l| l == self.lang).unwrap_or(0);
                     if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
-                        acts.push(Act::Language(Lang::ALL[(at + 1).min(2)]));
+                        acts.push(Act::Language(Lang::ALL[(at + 1).min(Lang::ALL.len() - 1)]));
                     }
                     if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
                         acts.push(Act::Language(Lang::ALL[at.saturating_sub(1)]));
@@ -490,7 +515,6 @@ impl Wizard {
             });
         }
 
-        animating |= self.run_carousel();
         let content = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() - FOOT_H));
         let draw = |me: &mut Self, ui: &mut Ui, page: usize, dx: f32, alpha: f32, live: bool, acts: &mut Vec<Act>| {
             ui.scope_builder(UiBuilder::new().max_rect(content.translate(vec2(dx, 0.0))), |ui| {
@@ -518,10 +542,6 @@ impl Wizard {
             }
             None => animating |= draw(self, ui, self.page, 0.0, 1.0, true, &mut acts),
         }
-        // Hovering a language previews its greeting.
-        if self.page == 0 && self.revealed.is_some() {
-            self.greeting.set(self.hover_lang.unwrap_or(self.lang).code());
-        }
         let foot = Rect::from_min_max(pos2(full.left(), full.bottom() - FOOT_H), full.max);
         if self.closing.is_none() {
             animating |= self.footer(ui, foot, &mut acts);
@@ -531,7 +551,7 @@ impl Wizard {
             match act {
                 Act::Language(lang) => self.choose_language(&ctx, lang),
                 Act::Primary => {
-                    if self.primary_label().1 || self.page == 0 {
+                    if self.primary_label().1 {
                         self.primary(&ctx);
                     }
                 }
