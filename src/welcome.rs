@@ -1,5 +1,5 @@
 //! The welcome wizard's rules, kept apart from its window (`welcome_ui`): when it opens,
-//! which settings each interface language starts with, and the order of the greetings.
+//! which settings each interface language starts with, and how page 1 comes in.
 
 use std::path::Path;
 
@@ -44,15 +44,42 @@ pub fn apply_language_defaults(cfg: &mut Config, lang: &str) {
     cfg.default_engine = "g".into();
 }
 
-/// The greetings page 1 shows before the language list: the system language first, then the
-/// other two, and back to the system language.
-pub fn greeting_order(system: &str) -> Vec<&'static str> {
-    let all = ["zh", "en", "nl"];
-    let first = all.into_iter().find(|&l| l == system).unwrap_or("en");
-    let mut order = vec![first];
-    order.extend(all.into_iter().filter(|&l| l != first));
-    order.push(first);
-    order
+/// Page 1's entrance (issue #46), `t` seconds after the wizard opens: kitje's icon appears in
+/// the middle and holds, then moves up while the greeting and then the language list fade in
+/// under it. Each value runs from 0 to 1, eased. It takes as long with any number of languages.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Intro {
+    /// How far the icon has faded (and grown) in.
+    pub icon: f32,
+    /// How far the icon has moved from the middle up to its place.
+    pub rise: f32,
+    /// How far the greeting has faded in.
+    pub greeting: f32,
+    /// How far the language list (with its title and hint) has faded in.
+    pub list: f32,
+}
+
+/// The icon fades in over this long.
+const INTRO_ICON: f32 = 0.25;
+/// How long the icon holds in the middle before it moves up.
+const INTRO_HOLD: f32 = 0.40;
+/// How long it takes to move up.
+const INTRO_RISE: f32 = 0.45;
+/// When the greeting and the list start to fade in, and how long that takes.
+const INTRO_GREETING: f32 = 0.55;
+const INTRO_LIST: f32 = 0.65;
+const INTRO_FADE: f32 = 0.30;
+/// When the entrance is over.
+pub const INTRO_END: f32 = INTRO_LIST + INTRO_FADE;
+
+pub fn intro(t: f32) -> Intro {
+    let ease = crate::style::ease_out;
+    Intro {
+        icon: ease(t / INTRO_ICON),
+        rise: ease((t - INTRO_HOLD) / INTRO_RISE),
+        greeting: ease((t - INTRO_GREETING) / INTRO_FADE),
+        list: ease((t - INTRO_LIST) / INTRO_FADE),
+    }
 }
 
 /// Whether PowerToys Run is turned on, from PowerToys' general settings file
@@ -271,9 +298,49 @@ mod tests {
     }
 
     #[test]
-    fn greetings_start_and_end_with_the_system_language() {
-        assert_eq!(greeting_order("zh"), ["zh", "en", "nl", "zh"]);
-        assert_eq!(greeting_order("nl"), ["nl", "zh", "en", "nl"]);
-        assert_eq!(greeting_order("en"), ["en", "zh", "nl", "en"]);
+    fn the_icon_holds_in_the_middle_then_moves_up() {
+        // Fades in where it is, and stays there for 0.4 s.
+        assert_eq!(intro(0.0).rise, 0.0);
+        assert!(intro(0.0).icon < 0.01, "starts hidden");
+        assert_eq!(intro(0.39).rise, 0.0, "still in the middle");
+        assert_eq!(intro(0.39).icon, 1.0, "fully shown while it holds");
+        // Then moves up over 0.45 s.
+        let half = intro(0.4 + 0.225).rise;
+        assert!(half > 0.0 && half < 1.0, "moving at {half}");
+        assert_eq!(intro(0.85).rise, 1.0, "up by 0.85 s");
+        assert_eq!(intro(5.0).rise, 1.0, "and stays up");
+    }
+
+    #[test]
+    fn the_greeting_then_the_list_fade_in_as_the_icon_moves_up() {
+        for t in [0.0, 0.2, 0.4] {
+            assert_eq!((intro(t).greeting, intro(t).list), (0.0, 0.0), "nothing but the icon at {t}");
+        }
+        // The greeting comes first, the list after it.
+        let t = (0.4..0.85).step_by_f32(0.01).find(|&t| intro(t).greeting > 0.0).expect("greeting during the move");
+        assert_eq!(intro(t).list, 0.0, "the list waits for the greeting");
+        assert!((0.4..INTRO_END).step_by_f32(0.01).all(|t| intro(t).list <= intro(t).greeting));
+        // All of it is over in about a second.
+        let shown = Intro { icon: 1.0, rise: 1.0, greeting: 1.0, list: 1.0 };
+        assert_eq!(intro(1.0), shown);
+        assert_eq!(intro(INTRO_END), shown, "over at INTRO_END");
+        assert!(intro(INTRO_END - 0.05).list < 1.0, "and not long before");
+        // Never goes back.
+        let steps: Vec<Intro> = (0.0..1.2).step_by_f32(0.01).map(intro).collect();
+        for w in steps.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            assert!(a.icon <= b.icon && a.rise <= b.rise && a.greeting <= b.greeting && a.list <= b.list, "{a:?} → {b:?}");
+        }
+    }
+
+    trait StepBy {
+        fn step_by_f32(self, step: f32) -> impl Iterator<Item = f32>;
+    }
+
+    impl StepBy for std::ops::Range<f32> {
+        fn step_by_f32(self, step: f32) -> impl Iterator<Item = f32> {
+            let n = ((self.end - self.start) / step).ceil() as usize;
+            (0..n).map(move |i| self.start + i as f32 * step)
+        }
     }
 }
