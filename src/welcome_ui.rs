@@ -111,8 +111,10 @@ struct Wizard {
     /// The page being left, the direction (+1 forward, −1 back) and when it started.
     slide: Option<(usize, f32, Instant)>,
     greeting: Greeting,
-    /// When page 1's entrance started (`welcome::intro`): at the first frame.
-    intro_at: Option<Instant>,
+    /// The first frame, and how long after it kitje's icon was first there: page 1's entrance
+    /// waits for the icon, a little (`welcome::intro_time`).
+    opened: Option<Instant>,
+    icon_at: Option<f32>,
     /// kitje's own icon, from the shell, for the entrance.
     icons: Icons,
     exe: String,
@@ -160,7 +162,8 @@ impl Wizard {
             page_at: Instant::now(),
             slide: None,
             greeting,
-            intro_at: None,
+            opened: None,
+            icon_at: None,
             icons: Icons::new(ctx.clone()),
             exe,
             closing: None,
@@ -192,9 +195,20 @@ impl Wizard {
         self.greeting.set(lang.code());
     }
 
-    /// Page 1's entrance now (all done once the wizard has been open a second).
+    /// How far into page 1's entrance it is, in seconds (`welcome::intro_time`).
+    fn intro_elapsed(&self) -> f32 {
+        self.opened.map_or(0.0, |at| welcome::intro_time(at.elapsed().as_secs_f32(), self.icon_at))
+    }
+
+    /// Page 1's entrance now (all done about a second after the icon is there).
     fn intro(&self) -> welcome::Intro {
-        welcome::intro(self.intro_at.map_or(0.0, |at| at.elapsed().as_secs_f32()))
+        welcome::intro(self.intro_elapsed())
+    }
+
+    /// kitje's icon at ICON points, or None while the shell is still loading it (or has none).
+    fn icon(&mut self, pixels_per_point: f32) -> Option<egui::TextureId> {
+        let px = (ICON * pixels_per_point).round() as u32;
+        self.icons.get(&self.exe, Kind::File, px)
     }
 
     /// The language list can be used once it has mostly faded in.
@@ -281,7 +295,7 @@ impl Wizard {
         let painter = ui.painter().clone();
         let intro = self.intro();
         let ready = self.list_ready();
-        let mut animating = self.intro_at.is_none_or(|at| at.elapsed().as_secs_f32() < welcome::INTRO_END);
+        let mut animating = self.intro_elapsed() < welcome::INTRO_END;
 
         // Icon + greeting + title + the rows + hint, centred; the icon starts in the middle.
         const ROW_H: f32 = 46.0;
@@ -349,7 +363,7 @@ impl Wizard {
     fn draw_icon(&mut self, ui: &Ui, center: Pos2, k: f32) {
         let ppp = ui.ctx().pixels_per_point();
         let px = (ICON * ppp).round() as u32;
-        let Some(tex) = self.icons.get(&self.exe, Kind::File, px) else { return };
+        let Some(tex) = self.icon(ppp) else { return };
         let side = px as f32 / ppp * (0.9 + 0.1 * k);
         let r = Rect::from_center_size(center, vec2(side, side));
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -467,9 +481,12 @@ impl Wizard {
             animating = true;
         }
 
-        // Page 1's entrance starts with the first frame.
-        self.intro_at.get_or_insert_with(Instant::now);
+        // Page 1's entrance starts once kitje's icon is there (or has taken too long).
+        let opened = *self.opened.get_or_insert_with(Instant::now);
         self.icons.poll(&ctx);
+        if self.icon_at.is_none() && self.icon(ctx.pixels_per_point()).is_some() {
+            self.icon_at = Some(opened.elapsed().as_secs_f32());
+        }
         let mut acts = Vec::new();
         if self.closing.is_none() {
             let list_ready = self.list_ready();

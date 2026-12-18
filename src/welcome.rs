@@ -44,7 +44,7 @@ pub fn apply_language_defaults(cfg: &mut Config, lang: &str) {
     cfg.default_engine = "g".into();
 }
 
-/// Page 1's entrance (issue #46), `t` seconds after the wizard opens: kitje's icon appears in
+/// Page 1's entrance (issue #46), `t` seconds into it (`intro_time`): kitje's icon appears in
 /// the middle and holds, then moves up while the greeting and then the language list fade in
 /// under it. Each value runs from 0 to 1, eased. It takes as long with any number of languages.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,6 +80,18 @@ pub fn intro(t: f32) -> Intro {
         greeting: ease((t - INTRO_GREETING) / INTRO_FADE),
         list: ease((t - INTRO_LIST) / INTRO_FADE),
     }
+}
+
+/// The longest the entrance waits for kitje's icon before it starts without it.
+const INTRO_WAIT: f32 = 0.30;
+
+/// How far into page 1's entrance it is (the `t` for `intro`), `open` seconds after the wizard's
+/// first frame, when kitje's icon was first there at `icon_at` seconds (None: not yet). The shell
+/// loads the icon on another thread, so the entrance waits for it rather than have it pop in
+/// mid-way; an icon that is slow or never comes holds the page up for INTRO_WAIT at most.
+pub fn intro_time(open: f32, icon_at: Option<f32>) -> f32 {
+    let start = icon_at.map_or(INTRO_WAIT, |at| at.min(INTRO_WAIT));
+    (open - start).max(0.0)
 }
 
 /// Whether PowerToys Run is turned on, from PowerToys' general settings file
@@ -330,6 +342,29 @@ mod tests {
         for w in steps.windows(2) {
             let (a, b) = (w[0], w[1]);
             assert!(a.icon <= b.icon && a.rise <= b.rise && a.greeting <= b.greeting && a.list <= b.list, "{a:?} → {b:?}");
+        }
+    }
+
+    #[test]
+    fn the_entrance_waits_for_the_icon_but_not_for_long() {
+        // Nothing moves while the icon is still loading.
+        assert_eq!(intro_time(0.0, None), 0.0);
+        assert_eq!(intro_time(0.2, None), 0.0, "still waiting for the icon");
+        // It starts when the icon is there, from the beginning.
+        assert_eq!(intro_time(0.12, Some(0.12)), 0.0);
+        assert!((intro_time(0.62, Some(0.12)) - 0.5).abs() < 1e-6);
+        // An icon that is there at once: no wait at all.
+        assert!((intro_time(0.4, Some(0.0)) - 0.4).abs() < 1e-6);
+        // An icon that never comes (or comes late) holds the page up for 0.3 s at most.
+        assert!((intro_time(0.5, None) - 0.2).abs() < 1e-6);
+        assert!((intro_time(0.5, Some(0.45)) - 0.2).abs() < 1e-6, "a late icon does not restart it");
+        // Never goes back, whenever the icon comes.
+        for icon_at in [None, Some(0.0), Some(0.1), Some(0.29), Some(0.3), Some(0.7)] {
+            let times: Vec<f32> = (0.0..1.5)
+                .step_by_f32(0.01)
+                .map(|open| intro_time(open, icon_at.filter(|&at| at <= open)))
+                .collect();
+            assert!(times.windows(2).all(|w| w[0] <= w[1]), "{icon_at:?}: {times:?}");
         }
     }
 
