@@ -21,6 +21,7 @@ mod d3d;
 mod ipc;
 mod item;
 mod matching;
+mod motion;
 mod net;
 mod notify;
 mod online;
