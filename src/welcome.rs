@@ -331,17 +331,17 @@ mod tests {
             assert_eq!((intro(t).greeting, intro(t).list), (0.0, 0.0), "nothing but the icon at {t}");
         }
         // The greeting comes first, the list after it.
-        let t = (0.4..0.85).step_by_f32(0.01).find(|&t| intro(t).greeting > 0.0).expect("greeting during the move");
+        let t = steps(0.4, 0.85).find(|&t| intro(t).greeting > 0.0).expect("greeting during the move");
         assert_eq!(intro(t).list, 0.0, "the list waits for the greeting");
-        assert!((0.4..INTRO_END).step_by_f32(0.01).all(|t| intro(t).list <= intro(t).greeting));
+        assert!(steps(0.4, INTRO_END).all(|t| intro(t).list <= intro(t).greeting));
         // All of it is over in about a second.
         let shown = Intro { icon: 1.0, rise: 1.0, greeting: 1.0, list: 1.0 };
         assert_eq!(intro(1.0), shown);
         assert_eq!(intro(INTRO_END), shown, "over at INTRO_END");
         assert!(intro(INTRO_END - 0.05).list < 1.0, "and not long before");
         // Never goes back.
-        let steps: Vec<Intro> = (0.0..1.2).step_by_f32(0.01).map(intro).collect();
-        for w in steps.windows(2) {
+        let frames: Vec<Intro> = steps(0.0, 1.2).map(intro).collect();
+        for w in frames.windows(2) {
             let (a, b) = (w[0], w[1]);
             assert!(a.icon <= b.icon && a.rise <= b.rise && a.greeting <= b.greeting && a.list <= b.list, "{a:?} → {b:?}");
         }
@@ -362,22 +362,16 @@ mod tests {
         assert!((intro_time(0.5, Some(0.45)) - 0.2).abs() < 1e-6, "a late icon does not restart it");
         // Never goes back, whenever the icon comes.
         for icon_at in [None, Some(0.0), Some(0.1), Some(0.29), Some(0.3), Some(0.7)] {
-            let times: Vec<f32> = (0.0..1.5)
-                .step_by_f32(0.01)
+            let times: Vec<f32> = steps(0.0, 1.5)
                 .map(|open| intro_time(open, icon_at.filter(|&at| at <= open)))
                 .collect();
             assert!(times.windows(2).all(|w| w[0] <= w[1]), "{icon_at:?}: {times:?}");
         }
     }
 
-    trait StepBy {
-        fn step_by_f32(self, step: f32) -> impl Iterator<Item = f32>;
-    }
-
-    impl StepBy for std::ops::Range<f32> {
-        fn step_by_f32(self, step: f32) -> impl Iterator<Item = f32> {
-            let n = ((self.end - self.start) / step).ceil() as usize;
-            (0..n).map(move |i| self.start + i as f32 * step)
-        }
+    /// Times from `from` up to (not including) `to`, 10 ms apart.
+    fn steps(from: f32, to: f32) -> impl Iterator<Item = f32> {
+        let n = ((to - from) / 0.01).ceil() as usize;
+        (0..n).map(move |i| from + i as f32 * 0.01)
     }
 }
