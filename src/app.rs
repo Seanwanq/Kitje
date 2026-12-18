@@ -34,6 +34,10 @@ const SCROLLBAR_FADE_S: f32 = 0.2;
 const SEARCH_ID: &str = "kitje-search";
 /// How long the window takes to fade in.
 const FADE_S: f32 = 0.14;
+/// The longest a query's results are held back for its last file stage (see `commit`).
+const BATCH_WAIT: Duration = Duration::from_millis(200);
+/// One sweep of the loading light along the bar's bottom edge.
+const FLOW_S: f32 = 1.1;
 
 #[derive(Clone, Copy, PartialEq)]
 enum How {
@@ -47,6 +51,15 @@ enum How {
 enum Row {
     Header(String),
     Item(usize),
+}
+
+/// Keys that act on the result list.
+#[derive(Clone, Copy, PartialEq)]
+enum ListKey {
+    Down,
+    Up,
+    Enter(How),
+    CopyPath,
 }
 
 /// The launcher's colours; the welcome wizard uses them too.
@@ -140,6 +153,11 @@ pub struct Kitje {
     selected: usize,
     /// The selection was moved by keyboard or mouse since the last keystroke.
     user_moved: bool,
+    /// Collecting a new query's results to show them at once, at the latest at this time.
+    /// Until then the list keeps showing the last query's results.
+    batch_until: Option<Instant>,
+    /// List keys pressed while collecting, run on the new results.
+    queued: Vec<ListKey>,
     /// Key of a command waiting for its confirming second Enter.
     confirm: Option<String>,
 
@@ -228,6 +246,8 @@ impl Kitje {
             rows: Vec::new(),
             selected: 0,
             user_moved: false,
+            batch_until: None,
+            queued: Vec::new(),
             confirm: None,
             search_tx,
             search_rx,
@@ -278,6 +298,7 @@ impl Kitje {
         self.last_pointer = None;
         self.scroll = 0.0;
         self.scrolled_at = None;
+        self.queued.clear();
         // Windows may have opened or closed since: refresh plugin results.
         if !self.query.trim().is_empty() {
             self.local = plugins::local(&self.query, &self.cfg);
@@ -311,7 +332,7 @@ impl Kitje {
 
         if q.is_empty() {
             self.files_done = true;
-            self.rebuild();
+            self.commit();
             return;
         }
         if !self.local.exclusive {
@@ -334,7 +355,23 @@ impl Kitje {
         if self.cfg.currency && currency::parse(&q, currency::Context::current()).is_some() && online::rates_need_refresh() {
             let _ = self.online_tx.send(online::Request::Rates);
         }
+        // Results come in stages; show them together, once the files are in or the wait is
+        // over, so the list and the window change once per query. Until then the last results
+        // stay. Each keystroke starts the wait again.
+        if self.files_done {
+            self.commit();
+        } else {
+            self.batch_until = Some(Instant::now() + BATCH_WAIT);
+        }
+    }
+
+    /// Show what has arrived for the current query, then run the keys pressed while waiting.
+    fn commit(&mut self) {
+        self.batch_until = None;
         self.rebuild();
+        for key in std::mem::take(&mut self.queued) {
+            self.apply(key);
+        }
     }
 
     /// A search could not use Everything: find out why and notify (once per kind per run).
@@ -381,7 +418,12 @@ impl Kitje {
             }
         }
         if changed {
-            self.rebuild();
+            // While waiting for a batch, only the last file stage (or the deadline) shows it.
+            match self.batch_until {
+                Some(_) if !self.files_done => {}
+                Some(_) => self.commit(),
+                None => self.rebuild(),
+            }
         }
     }
 
@@ -625,16 +667,43 @@ impl Kitje {
         }
     }
 
-    fn copy_path(&mut self, ctx: &egui::Context) {
-        if let Some(item) = self.items.get(self.selected) {
-            if !item.path.is_empty() {
-                ctx.copy_text(item.path.clone());
+    fn copy_path(&mut self) {
+        if let (Some(item), Some(ctx)) = (self.items.get(self.selected), win_ctx())
+            && !item.path.is_empty()
+        {
+            ctx.copy_text(item.path.clone());
+        }
+    }
+
+    /// A key that acts on the list. Pressed while the results of a new query are still being
+    /// collected, it waits for them, so it never acts on the last query's rows.
+    fn key(&mut self, key: ListKey) {
+        if self.batch_until.is_some() {
+            self.queued.push(key);
+        } else {
+            self.apply(key);
+        }
+    }
+
+    fn apply(&mut self, key: ListKey) {
+        let n = self.items.len();
+        match key {
+            ListKey::Down | ListKey::Up if n > 0 => {
+                self.selected = if key == ListKey::Down { (self.selected + 1) % n } else { (self.selected + n - 1) % n };
+                self.user_moved = true;
+                self.confirm = None;
+                // The list jumps; the highlight stays where it is on screen, or slides when it wraps.
+                if self.reveal_selection() {
+                    self.scrolled_at = Some(Instant::now());
+                }
             }
+            ListKey::Down | ListKey::Up => {}
+            ListKey::Enter(how) => self.activate(self.selected, how),
+            ListKey::CopyPath => self.copy_path(),
         }
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        let n = self.items.len();
         let (down, up, enter_admin, enter_ctrl, enter, esc, copy) = ctx.input_mut(|i| {
             let down = i.consume_key(Modifiers::NONE, Key::ArrowDown) || i.consume_key(Modifiers::NONE, Key::Tab);
             let up = i.consume_key(Modifiers::NONE, Key::ArrowUp) || i.consume_key(Modifiers::SHIFT, Key::Tab);
@@ -645,24 +714,20 @@ impl Kitje {
             let copy = i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::C);
             (down, up, enter_admin, enter_ctrl, enter, esc, copy)
         });
-        if n > 0 && (down || up) {
-            self.selected = if down { (self.selected + 1) % n } else { (self.selected + n - 1) % n };
-            self.user_moved = true;
-            self.confirm = None;
-            // The list jumps; the highlight stays where it is on screen, or slides when it wraps.
-            if self.reveal_selection() {
-                self.scrolled_at = Some(Instant::now());
-            }
+        if down {
+            self.key(ListKey::Down);
+        } else if up {
+            self.key(ListKey::Up);
         }
         if enter_admin {
-            self.activate(self.selected, How::Admin);
+            self.key(ListKey::Enter(How::Admin));
         } else if enter_ctrl {
-            self.activate(self.selected, How::Reveal);
+            self.key(ListKey::Enter(How::Reveal));
         } else if enter {
-            self.activate(self.selected, How::Open);
+            self.key(ListKey::Enter(How::Open));
         }
         if copy {
-            self.copy_path(ctx);
+            self.key(ListKey::CopyPath);
         }
         if esc {
             if self.confirm.is_some() {
@@ -740,18 +805,9 @@ impl Kitje {
             painter.galley(chip.center() - galley.size() / 2.0, galley, p.accent);
             right_edge = chip.left() - 10.0;
         }
-        if self.searching() {
-            let c = pos2(right_edge - 9.0, bar.center().y);
-            let t = ctx.input(|i| i.time) as f32;
-            let start = t * 5.5;
-            let pts: Vec<Pos2> = (0..=20)
-                .map(|k| {
-                    let a = start + k as f32 / 20.0 * 4.4;
-                    c + vec2(a.cos(), a.sin()) * 7.0
-                })
-                .collect();
-            painter.add(egui::Shape::line(pts, Stroke::new(1.8, p.dim)));
-            right_edge -= 26.0;
+        // Still loading: a light flows along the bar's bottom edge (drawn below, over the line).
+        let flow = self.searching().then(|| (ctx.input(|i| i.time) as f32 / FLOW_S).fract());
+        if flow.is_some() {
             animating = true;
         }
         let field = Rect::from_min_max(pos2(bar.left() + 48.0, bar.top()), pos2(right_edge, bar.bottom()));
@@ -771,6 +827,11 @@ impl Kitje {
         }
 
         if self.rows.is_empty() {
+            // The bar is the whole window: keep the light off its rounded corners.
+            if let Some(phase) = flow {
+                let inset = crate::glass::RADIUS;
+                draw_flow(&painter, bar.bottom() - 1.0, full.left() + inset, full.right() - inset, phase, p.accent);
+            }
             if animating {
                 ctx.request_repaint();
             }
@@ -780,6 +841,9 @@ impl Kitje {
             [pos2(full.left(), bar.bottom() + 0.5), pos2(full.right(), bar.bottom() + 0.5)],
             Stroke::new(1.0, p.line),
         );
+        if let Some(phase) = flow {
+            draw_flow(&painter, bar.bottom() + 0.5, full.left(), full.right(), phase, p.accent);
+        }
 
         // The list is clipped above the footer while the window grows or shrinks.
         let footer = Rect::from_min_max(pos2(full.left(), (full.bottom() - FOOTER_H).max(bar.bottom() + 1.0)), full.max);
@@ -873,7 +937,8 @@ impl Kitje {
                         continue;
                     }
                     let resp = ui.interact(rect.intersect(list_clip), egui::Id::unique(("row", i)), Sense::click());
-                    if resp.hovered() && pointer_moved && self.selected != i {
+                    // Not while collecting a new query's results: these rows are about to go.
+                    if resp.hovered() && pointer_moved && self.selected != i && self.batch_until.is_none() {
                         self.selected = i;
                         self.user_moved = true;
                         self.confirm = None;
@@ -1029,6 +1094,33 @@ impl Kitje {
             ctx.request_repaint();
         }
     }
+}
+
+/// The loading light: a soft streak of `color` on the line at `y`, `phase` (0..1) of its way
+/// from off the left of `left..right` to off the right.
+fn draw_flow(painter: &egui::Painter, y: f32, left: f32, right: f32, phase: f32, color: Color32) {
+    let width = right - left;
+    let streak = width * 0.45;
+    // Eased, so the light speeds through the middle and lingers less at the ends.
+    let eased = 0.5 - 0.5 * (phase * std::f32::consts::PI).cos();
+    let start = left - streak + eased * (width + streak);
+    let clip = Rect::from_min_max(pos2(left, y - 2.0), pos2(right, y + 2.0));
+    let mut mesh = egui::Mesh::default();
+    const STEPS: u32 = 32;
+    for k in 0..=STEPS {
+        let u = k as f32 / STEPS as f32;
+        let x = start + u * streak;
+        // Brightest in the middle, nothing at the ends.
+        let c = color.gamma_multiply((u * std::f32::consts::PI).sin().powi(2));
+        mesh.colored_vertex(pos2(x, y - 1.0), c);
+        mesh.colored_vertex(pos2(x, y + 1.0), c);
+        if k > 0 {
+            let i = 2 * k;
+            mesh.add_triangle(i - 2, i - 1, i);
+            mesh.add_triangle(i - 1, i, i + 1);
+        }
+    }
+    painter.with_clip_rect(clip).add(mesh);
 }
 
 fn row_height(row: &Row) -> f32 {
@@ -1200,6 +1292,14 @@ impl Kitje {
         let frame_start = Instant::now();
         self.icons.poll(&ctx);
         self.receive();
+        if let Some(until) = self.batch_until {
+            let now = Instant::now();
+            if now >= until {
+                self.commit();
+            } else {
+                ctx.request_repaint_after(until - now);
+            }
+        }
         self.handle_keys(&ctx);
         self.draw(ui);
         self.on_query_changed();
