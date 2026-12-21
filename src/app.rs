@@ -13,13 +13,15 @@ use crate::config::{self, Config};
 use crate::everything::{self, Hit, Kind, Request, Response};
 use crate::i18n::{t, tf};
 use crate::icons::{self, Icons};
+use crate::browsers::Browser;
 use crate::ime::Composition;
 use crate::item::{Action, Icon, Item, SysCmd, Tint, glyph};
 use crate::motion::Spring;
 use crate::online::{self, DictEntry};
 use crate::plugins::{self, Local};
+use crate::scope::Scope;
 use crate::style::{self, ease_out, icon_font};
-use crate::{calc, currency, tray, win, winlist};
+use crate::{calc, completion, currency, tray, win, winlist};
 
 const BAR_H: f32 = 60.0;
 const ROW_H: f32 = 46.0;
@@ -38,6 +40,11 @@ const FADE_S: f32 = 0.14;
 const BATCH_WAIT: Duration = Duration::from_millis(200);
 /// One sweep of the loading light along the bar's bottom edge.
 const FLOW_S: f32 = 1.1;
+/// Padding inside the completion's rounded tint.
+const COMPLETION_PAD: f32 = 6.0;
+/// Height of the capsule a folder or browser becomes when searching in it, and of its icon.
+const CAPSULE_H: f32 = 30.0;
+const CAPSULE_ICON: f32 = 18.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum How {
@@ -72,6 +79,8 @@ pub(crate) struct Palette {
     pub(crate) line: Color32,
     pub(crate) accent: Color32,
     pub(crate) hover: Color32,
+    /// Behind the search field's completion.
+    pub(crate) completion: Color32,
     pub(crate) footer: Color32,
     pub(crate) key_bg: Color32,
     pub(crate) key_line: Color32,
@@ -96,6 +105,7 @@ impl Palette {
                 line: Color32::from_rgba_unmultiplied(255, 255, 255, 22),
                 accent,
                 hover: Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+                completion: Color32::from_rgba_unmultiplied(255, 255, 255, 24),
                 footer: Color32::from_rgba_unmultiplied(255, 255, 255, 8),
                 key_bg: Color32::from_rgba_unmultiplied(255, 255, 255, 18),
                 key_line: Color32::from_rgba_unmultiplied(255, 255, 255, 30),
@@ -114,6 +124,7 @@ impl Palette {
                 line: Color32::from_rgba_unmultiplied(0, 0, 0, 20),
                 accent,
                 hover: Color32::from_rgba_unmultiplied(0, 0, 0, 10),
+                completion: Color32::from_rgba_unmultiplied(0, 0, 0, 16),
                 footer: Color32::from_rgba_unmultiplied(0, 0, 0, 6),
                 key_bg: Color32::from_rgba_unmultiplied(0, 0, 0, 10),
                 key_line: Color32::from_rgba_unmultiplied(0, 0, 0, 26),
@@ -160,6 +171,18 @@ pub struct Kitje {
     queued: Vec<ListKey>,
     /// Key of a command waiting for its confirming second Enter.
     confirm: Option<String>,
+    /// The search field showed a completion last frame, so → takes it.
+    completion_shown: bool,
+    /// Searching inside a folder or a browser (issue #54): the capsule left of the text.
+    scope: Option<Scope>,
+    /// The capsule is selected (Backspace in an empty field): the next Backspace removes it.
+    scope_selected: bool,
+    /// The scope the last search was for, compared like `sent_query`.
+    sent_scope: Option<Scope>,
+    /// The search field showed "Tab to search in …" last frame, so Tab enters that scope.
+    scope_hint_shown: bool,
+    /// The browsers Windows offers for http links, read each time the window shows.
+    browsers: Vec<Browser>,
 
     search_tx: Sender<Request>,
     search_rx: Receiver<Response>,
@@ -177,7 +200,6 @@ pub struct Kitje {
     started: bool,
     startup_frames: u8,
     sent_at: Instant,
-    last_pointer: Option<Pos2>,
 
     /// How far the list is scrolled, in points from its top.
     scroll: f32,
@@ -249,6 +271,12 @@ impl Kitje {
             batch_until: None,
             queued: Vec::new(),
             confirm: None,
+            completion_shown: false,
+            scope: None,
+            scope_selected: false,
+            sent_scope: None,
+            scope_hint_shown: false,
+            browsers: Vec::new(),
             search_tx,
             search_rx,
             online_tx,
@@ -261,7 +289,6 @@ impl Kitje {
             started: false,
             startup_frames: 0,
             sent_at: Instant::now(),
-            last_pointer: None,
             scroll: 0.0,
             scrolled_at: None,
             height: BAR_H,
@@ -288,61 +315,107 @@ impl Kitje {
         self.composition.reset();
         self.selected = 0;
         self.confirm = None;
+        self.completion_shown = false;
+        self.scope_hint_shown = false;
+        self.scope_selected = false;
         self.shown_at = Instant::now();
         let (demo, query) = win::take_show_extras();
         self.demo = demo.then(Instant::now);
         if let Some(query) = query {
             self.query = query;
+            self.scope = None;
+        }
+        // The capsule stays while what it stands for is still there; search it afresh.
+        self.browsers = crate::browsers::list();
+        self.scope = self.scope.take().and_then(|s| s.refresh(&self.browsers));
+        if self.scope.is_some() {
+            self.sent_scope = None;
         }
         self.sel_y = None;
-        self.last_pointer = None;
         self.scroll = 0.0;
         self.scrolled_at = None;
         self.queued.clear();
         // Windows may have opened or closed since: refresh plugin results.
-        if !self.query.trim().is_empty() {
+        if !self.query.trim().is_empty() && self.scope.is_none() {
             self.local = plugins::local(&self.query, &self.cfg);
             self.rebuild();
         }
         // Like Spotlight: keep the last search, selected, so typing replaces it.
+        self.set_search_cursor(ctx, 0);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique(SEARCH_ID)));
+    }
+
+    /// Select the search text from char `from` to its end (from its end: a plain cursor there).
+    fn set_search_cursor(&self, ctx: &egui::Context, from: usize) {
         let id = egui::Id::unique(SEARCH_ID);
         if let Some(mut state) = TextEdit::load_state(ctx, id) {
             let len = self.query.chars().count();
             state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(from.min(len)),
                 egui::text::CCursor::new(len),
             )));
             TextEdit::store_state(ctx, id, state);
         }
-        ctx.memory_mut(|m| m.request_focus(id));
+    }
+
+    /// → on a shown completion: the selected item's name becomes the search.
+    fn accept_completion(&mut self, ctx: &egui::Context) {
+        let Some(item) = self.items.get(self.selected) else { return };
+        self.query = item.title.clone();
+        self.completion_shown = false;
+        self.set_search_cursor(ctx, usize::MAX);
+    }
+
+    /// Tab on "Tab to search in …": the selected item becomes the capsule, the field empties.
+    fn enter_scope(&mut self, ctx: &egui::Context) {
+        let Some(scope) = self.items.get(self.selected).and_then(|i| Scope::of(i, &self.browsers)) else { return };
+        self.scope = Some(scope);
+        self.scope_selected = false;
+        self.scope_hint_shown = false;
+        self.query.clear();
+        self.set_search_cursor(ctx, 0);
+    }
+
+    /// Esc in an empty field inside a scope: back to its name, as before Tab.
+    fn leave_scope(&mut self, ctx: &egui::Context) {
+        if let Some(scope) = self.scope.take() {
+            self.query = scope.name().to_string();
+            self.scope_selected = false;
+            self.set_search_cursor(ctx, usize::MAX);
+        }
     }
 
     fn on_query_changed(&mut self) {
-        if self.query == self.sent_query {
+        if self.query == self.sent_query && self.scope == self.sent_scope {
             return;
         }
         self.sent_query = self.query.clone();
+        self.sent_scope = self.scope.clone();
         self.user_moved = false;
         self.confirm = None;
         self.next_id += 1;
         let q = self.query.trim().to_string();
-        self.local = plugins::local(&q, &self.cfg);
+        let within = self.scope.as_ref().and_then(|s| s.folder()).map(str::to_string);
+        // Inside a scope, plugins (calculator, commands, web …) stay out.
+        self.local = if self.scope.is_some() { Local { exclusive: true, ..Default::default() } } else { plugins::local(&q, &self.cfg) };
         self.files = None;
         self.dict = Dict::Idle;
 
-        if q.is_empty() {
+        // An empty field inside a folder still lists the folder.
+        if q.is_empty() && within.is_none() {
             self.files_done = true;
             self.commit();
             return;
         }
-        if !self.local.exclusive {
+        if !self.local.exclusive || within.is_some() {
             self.files_done = false;
             self.sent_at = Instant::now();
-            crate::trace(&format!("send #{} {:?}", self.next_id, q));
+            crate::trace(&format!("send #{} {:?} in {:?}", self.next_id, q, within));
             let _ = self.search_tx.send(Request::Search {
                 id: self.next_id,
                 query: q.clone(),
                 excludes: self.cfg.exclude.clone(),
+                within,
             });
         } else {
             self.files_done = true;
@@ -429,6 +502,10 @@ impl Kitje {
 
     /// Combine calculator, plugins, files and dictionary into the sectioned list.
     fn rebuild(&mut self) {
+        if let Some(scope) = self.scope.clone() {
+            self.rebuild_in(&scope);
+            return;
+        }
         let q = self.query.trim().to_string();
         let mut items: Vec<Item> = Vec::new();
         let mut rows: Vec<Row> = Vec::new();
@@ -438,16 +515,6 @@ impl Kitje {
             self.selected = 0;
             self.scroll = 0.0;
             return;
-        }
-        fn push_section(title: String, section: Vec<Item>, items: &mut Vec<Item>, rows: &mut Vec<Row>) {
-            if section.is_empty() {
-                return;
-            }
-            rows.push(Row::Header(title));
-            for it in section {
-                rows.push(Row::Item(items.len()));
-                items.push(it);
-            }
         }
 
         let local = &self.local;
@@ -573,7 +640,39 @@ impl Kitje {
         if let Some(web) = local.web.clone() {
             push_section(t("launcher.section.web"), vec![web], &mut items, &mut rows);
         }
+        self.show_results(items, rows);
+    }
 
+    /// The list inside a scope (issue #54): a folder's files, or the browser's row.
+    fn rebuild_in(&mut self, scope: &Scope) {
+        let q = self.query.trim().to_string();
+        let mut items: Vec<Item> = Vec::new();
+        let mut rows: Vec<Row> = Vec::new();
+        if scope.folder().is_some() {
+            let hits: Vec<Hit> = self.files.as_ref().map(|r| r.hits.clone()).unwrap_or_default();
+            let max = self.cfg.max_results;
+            if q.is_empty() {
+                let recent = hits.iter().take(max).map(Item::from_hit).collect();
+                push_section(t("launcher.section.recent"), recent, &mut items, &mut rows);
+            } else {
+                let folders: Vec<Item> = hits.iter().filter(|h| h.kind == Kind::Folder).take(3).map(Item::from_hit).collect();
+                let room = max.saturating_sub(folders.len());
+                let files = hits.iter().filter(|h| h.kind != Kind::Folder).take(room).map(Item::from_hit).collect();
+                push_section(t("launcher.section.folders"), folders, &mut items, &mut rows);
+                push_section(t("launcher.section.files"), files, &mut items, &mut rows);
+            }
+            if let Some(err) = self.files.as_ref().and_then(|r| r.error.clone()) {
+                let it = Item::new(err, t("launcher.everything_subtitle"), Icon::Glyph(glyph::WARNING, Tint::Orange), Action::StartEverything);
+                push_section(t("launcher.section.files"), vec![it], &mut items, &mut rows);
+            }
+        } else {
+            push_section(t("launcher.section.web"), scope.items(&q, &self.cfg), &mut items, &mut rows);
+        }
+        self.show_results(items, rows);
+    }
+
+    /// Put the new list up.
+    fn show_results(&mut self, items: Vec<Item>, rows: Vec<Row>) {
         // Results arrive in stages; if the user already moved the selection, keep it on the same item.
         let keep = self.user_moved.then(|| self.items.get(self.selected).map(Item::key)).flatten();
         self.selected = keep.and_then(|k| items.iter().position(|i| i.key() == k)).unwrap_or(0);
@@ -639,6 +738,10 @@ impl Kitje {
                 win::hide();
                 win::launch(&exe, &args);
             }
+            Action::OpenWith { progid, url } => {
+                win::hide();
+                crate::browsers::open(&progid, &url);
+            }
             Action::Run(cmd) => {
                 win::hide();
                 win::run_command(&cmd, &self.cfg.shell, how == How::Admin);
@@ -665,6 +768,19 @@ impl Kitje {
                 }
             }
         }
+    }
+
+    /// Select the item at `index`, as a click on its row does. Selecting another item drops a
+    /// pending confirmation; clicking the one waiting for it keeps it.
+    fn select(&mut self, index: usize) {
+        if index >= self.items.len() {
+            return;
+        }
+        if index != self.selected {
+            self.confirm = None;
+        }
+        self.selected = index;
+        self.user_moved = true;
     }
 
     fn copy_path(&mut self) {
@@ -704,9 +820,23 @@ impl Kitje {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
+        self.capsule_keys(ctx);
+        // Tab takes the completion, like Spotlight; on a whole name it enters that folder or
+        // browser; otherwise it does nothing (Tab and Shift+Tab are always eaten, so focus
+        // never leaves the search field). → takes the completion too, and with nothing to
+        // complete moves the text cursor as usual.
+        let tab = ctx.input_mut(|i| {
+            let _ = i.consume_key(Modifiers::SHIFT, Key::Tab);
+            i.consume_key(Modifiers::NONE, Key::Tab)
+        });
+        if self.completion_shown && (tab || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight))) {
+            self.accept_completion(ctx);
+        } else if tab && self.scope_hint_shown && !self.scope_selected {
+            self.enter_scope(ctx);
+        }
         let (down, up, enter_admin, enter_ctrl, enter, esc, copy) = ctx.input_mut(|i| {
-            let down = i.consume_key(Modifiers::NONE, Key::ArrowDown) || i.consume_key(Modifiers::NONE, Key::Tab);
-            let up = i.consume_key(Modifiers::NONE, Key::ArrowUp) || i.consume_key(Modifiers::SHIFT, Key::Tab);
+            let down = i.consume_key(Modifiers::NONE, Key::ArrowDown);
+            let up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
             let enter_admin = i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Enter);
             let enter_ctrl = i.consume_key(Modifiers::CTRL, Key::Enter);
             let enter = i.consume_key(Modifiers::NONE, Key::Enter);
@@ -732,11 +862,48 @@ impl Kitje {
         if esc {
             if self.confirm.is_some() {
                 self.confirm = None;
+            } else if self.query.is_empty() && self.scope.is_some() {
+                self.leave_scope(ctx);
             } else if self.query.is_empty() {
                 win::hide();
             } else {
                 self.query.clear();
             }
+        }
+    }
+
+    /// Keys on the capsule (issue #54). In an empty field, Backspace selects it and a second
+    /// Backspace (or Delete) removes it. Selected, it goes when you type, as selected text
+    /// would; Esc or → only unselect it.
+    fn capsule_keys(&mut self, ctx: &egui::Context) {
+        if self.scope.is_some() && self.query.is_empty() {
+            let (back, del) = ctx.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Backspace), i.consume_key(Modifiers::NONE, Key::Delete)));
+            if self.scope_selected && (back || del) {
+                self.scope = None;
+                self.scope_selected = false;
+                return;
+            }
+            if back {
+                self.scope_selected = true;
+                return;
+            }
+        }
+        if !self.scope_selected {
+            return;
+        }
+        let typing = ctx.input(|i| {
+            i.events.iter().any(|e| match e {
+                egui::Event::Text(text) | egui::Event::Paste(text) | egui::Event::Ime(egui::ImeEvent::Commit(text)) => !text.is_empty(),
+                egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => !text.is_empty(),
+                _ => false,
+            })
+        });
+        if typing {
+            // The text itself reaches the field as usual, now outside any scope.
+            self.scope = None;
+            self.scope_selected = false;
+        } else if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape) || i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
+            self.scope_selected = false;
         }
     }
 
@@ -787,6 +954,25 @@ impl Kitje {
             p.dim,
         );
         let mut right_edge = bar.right() - 18.0;
+        // Rightmost: the program that opens the selected item (issue #52). Its own icon while
+        // that loads, or when Windows names none.
+        if let Some(item) = self.items.get(self.selected) {
+            let center = pos2(right_edge - icons::ICON_PT / 2.0, bar.center().y);
+            let px = icons::pixel_size(ctx.pixels_per_point());
+            let tex = match opener(item) {
+                Opener::Row => None,
+                Opener::Assoc(assoc) => self.icons.opener(&assoc, px),
+                Opener::Explorer => {
+                    let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+                    self.icons.get(&format!(r"{windir}\explorer.exe"), Kind::File, px)
+                }
+            };
+            match tex {
+                Some(tex) => draw_texture(&painter, tex, center),
+                None => draw_icon(&painter, &mut self.icons, &item.icon, center, false, p),
+            }
+            right_edge = center.x - icons::ICON_PT / 2.0 - 12.0;
+        }
         if self.demo.is_some() {
             // "This is what the shortcut opens", in the welcome wizard's demonstration.
             let galley = painter.layout_no_wrap(t("welcome.hotkey.launcher_tag"), FontId::proportional(12.0), Color32::WHITE);
@@ -810,21 +996,81 @@ impl Kitje {
         if flow.is_some() {
             animating = true;
         }
-        let field = Rect::from_min_max(pos2(bar.left() + 48.0, bar.top()), pos2(right_edge, bar.bottom()));
+        // Inside a folder or browser (issue #54): the capsule, between the magnifier and the text.
+        let mut text_left = bar.left() + 48.0;
+        if let Some(scope) = &self.scope {
+            let max_name_w = (full.width() * 0.4 - CAPSULE_ICON - 26.0).max(40.0);
+            let fg = if self.scope_selected { Color32::WHITE } else { p.accent };
+            let name = one_line(&painter, scope.name(), FontId::proportional(15.0), fg, max_name_w);
+            let w = 8.0 + CAPSULE_ICON + 6.0 + name.size().x + 12.0;
+            let capsule = Rect::from_min_size(pos2(text_left, bar.center().y - CAPSULE_H / 2.0), vec2(w, CAPSULE_H));
+            let bg = if self.scope_selected { p.accent } else { p.accent.gamma_multiply(0.16) };
+            painter.rect_filled(capsule, CornerRadius::same((CAPSULE_H / 2.0) as u8), bg);
+            let icon_center = pos2(capsule.left() + 8.0 + CAPSULE_ICON / 2.0, capsule.center().y);
+            if let Icon::Path(path, kind) = scope.icon() {
+                let ppp = ctx.pixels_per_point();
+                let px = icons::pixel_size_pt(CAPSULE_ICON, ppp);
+                if let Some(tex) = self.icons.get(&path, kind, px) {
+                    let r = icons::pixel_rect(icon_center, px, ppp);
+                    painter.image(tex, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                }
+            }
+            painter.galley(pos2(icon_center.x + CAPSULE_ICON / 2.0 + 6.0, capsule.center().y - name.size().y / 2.0), name, fg);
+            // A click selects it, as Backspace would.
+            if ui.interact(capsule, egui::Id::unique("kitje-capsule"), Sense::click()).clicked() {
+                self.scope_selected = true;
+            }
+            text_left = capsule.right() + 8.0;
+        }
+        let field = Rect::from_min_max(pos2(text_left, bar.top()), pos2(right_edge, bar.bottom()));
+        let placeholder = match &self.scope {
+            Some(scope) => tf("scope.placeholder", &[("name", scope.name())]),
+            None => t("launcher.hint"),
+        };
         let edit = TextEdit::singleline(&mut self.query)
             .id(egui::Id::unique(SEARCH_ID))
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
+            // Tab is ours (it takes the completion): egui must not move focus with it. A
+            // single line never inserts a tab character.
+            .lock_focus(true)
             .font(FontId::proportional(22.0))
             .text_color(p.text)
-            .hint_text(egui::RichText::new(t("launcher.hint")).color(p.dim).font(FontId::proportional(22.0)))
+            .hint_text(egui::RichText::new(placeholder).color(p.dim).font(FontId::proportional(22.0)))
             .align(Align2::LEFT_CENTER)
             .desired_width(field.width())
             .min_size(field.size());
-        let resp = ui.put(field, edit);
+        let out = ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| edit.show(ui)).inner;
+        let resp = &out.response;
         if !resp.has_focus() && !ctx.memory(|m| m.focused().is_some()) {
             resp.request_focus();
         }
+        if resp.clicked() {
+            self.scope_selected = false;
+        }
+
+        // The completion: grey text after the typed text, for the selected item. Only with a
+        // plain cursor at the end, and only for results of exactly this query (not while
+        // collecting the next query's results, nor in the frame a key changed the text).
+        // When the text already is a folder's or browser's whole name, the same place offers
+        // Tab to search in it (issue #54), fainter.
+        let end = egui::text::CharIndex(self.query.chars().count());
+        let at_end = out.cursor_range.is_some_and(|r| r.primary.index == end && r.secondary.index == end);
+        let current = self.query == self.sent_query && self.scope == self.sent_scope && self.batch_until.is_none();
+        let item = (resp.has_focus() && at_end && current && !self.composition.is_composing() && !self.scope_selected)
+            .then(|| self.items.get(self.selected))
+            .flatten();
+        // Inside a browser the one row only restates the text: nothing to complete.
+        let in_browser = self.scope.as_ref().is_some_and(|s| s.folder().is_none());
+        let ghost = item.filter(|item| item.completes() && !in_browser).and_then(|item| completion::ghost(&self.query, &item.title, item.is_answer()));
+        let hint = match (item, &ghost) {
+            (Some(item), None) if self.query.trim().to_lowercase() == item.title.to_lowercase() => {
+                Scope::of(item, &self.browsers).map(|s| format!(" {}", tf("scope.hint", &[("name", s.name())])))
+            }
+            _ => None,
+        };
+        self.completion_shown = ghost.as_deref().is_some_and(|g| draw_trailing(&painter, g, &out, field, p.dim, p.completion));
+        self.scope_hint_shown = hint.as_deref().is_some_and(|h| draw_trailing(&painter, h, &out, field, p.dim.gamma_multiply(0.7), p.completion.gamma_multiply(0.55)));
 
         if self.rows.is_empty() {
             // The bar is the whole window: keep the light off its rounded corners.
@@ -851,9 +1097,6 @@ impl Kitje {
         let list_painter = painter.with_clip_rect(list_clip);
 
         let pointer = ctx.input(|i| i.pointer.hover_pos());
-        // Only a real mouse move selects: not a pointer that happens to rest where the window opens.
-        let pointer_moved = self.last_pointer.is_some() && pointer != self.last_pointer;
-        self.last_pointer = pointer;
 
         // The wheel scrolls the list, never the selection; the highlight moves with its row.
         // Raw wheel events, not egui's smoothed delta: the list follows the wheel directly.
@@ -916,6 +1159,7 @@ impl Kitje {
 
         let mut y = top;
         let mut clicked = None;
+        let mut opened = None;
         let confirm = self.confirm.clone();
         for row in &self.rows {
             match *row {
@@ -937,14 +1181,12 @@ impl Kitje {
                         continue;
                     }
                     let resp = ui.interact(rect.intersect(list_clip), egui::Id::unique(("row", i)), Sense::click());
-                    // Not while collecting a new query's results: these rows are about to go.
-                    if resp.hovered() && pointer_moved && self.selected != i && self.batch_until.is_none() {
-                        self.selected = i;
-                        self.user_moved = true;
-                        self.confirm = None;
-                    }
+                    // Hovering only shades the row; a click selects it, a double click opens it.
                     if resp.clicked() {
-                        clicked = Some((i, ctx.input(|inp| inp.modifiers.ctrl)));
+                        clicked = Some(i);
+                    }
+                    if resp.double_clicked() {
+                        opened = Some((i, ctx.input(|inp| inp.modifiers.ctrl)));
                     }
 
                     let rp = &list_painter;
@@ -958,40 +1200,7 @@ impl Kitje {
                         (p.text, p.dim)
                     };
 
-                    // Icon.
-                    let icon_center = pos2(rect.left() + 27.0, rect.center().y);
-                    let icon_rect = Rect::from_center_size(icon_center, vec2(30.0, 30.0));
-                    match &item.icon {
-                        Icon::Path(path, kind) => {
-                            // Exactly the physical pixels the texture has, on whole pixels.
-                            let ppp = ctx.pixels_per_point();
-                            if let Some(tex) = self.icons.get(path, *kind, icons::pixel_size(ppp)) {
-                                let r = icons::icon_rect(icon_center, ppp);
-                                rp.image(tex, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                            }
-                        }
-                        Icon::Glyph(ch, tint) => {
-                            let [r, g, b] = if *tint == Tint::Accent {
-                                [p.accent.r(), p.accent.g(), p.accent.b()]
-                            } else {
-                                tint.rgb()
-                            };
-                            let base = Color32::from_rgb(r, g, b);
-                            let tile = icon_rect.shrink(1.0);
-                            rp.rect_filled(tile, CornerRadius::same(8), base);
-                            // A soft top highlight gives the tile some depth.
-                            let hi = Rect::from_min_max(tile.min, pos2(tile.max.x, tile.center().y));
-                            rp.rect_filled(
-                                hi,
-                                CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 },
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-                            );
-                            if selected {
-                                rp.rect_stroke(tile, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(90)), egui::StrokeKind::Inside);
-                            }
-                            rp.text(tile.center(), Align2::CENTER_CENTER, *ch, icon_font(15.5), Color32::WHITE);
-                        }
-                    }
+                    draw_icon(rp, &mut self.icons, &item.icon, pos2(rect.left() + 27.0, rect.center().y), selected, p);
 
                     // Title and subtitle, cut with an ellipsis when too long.
                     let text_left = rect.left() + 52.0;
@@ -1006,7 +1215,7 @@ impl Kitje {
                     };
                     let sub_color = if confirming && !selected { p.danger } else { sub_c };
                     // Answers (calculator, currency) are shown big, like Spotlight does.
-                    let answer = matches!(item.icon, Icon::Glyph(glyph::CALC | glyph::MONEY, _)) && matches!(item.action, Action::Copy(_));
+                    let answer = item.is_answer();
                     let title_size = if answer { 18.0 } else { 14.5 };
                     let title = one_line(rp, &item.title, FontId::proportional(title_size), title_c, max_w);
                     if subtitle.is_empty() {
@@ -1087,7 +1296,10 @@ impl Kitje {
             }
         }
 
-        if let Some((i, reveal)) = clicked {
+        if let Some(i) = clicked {
+            self.select(i);
+        }
+        if let Some((i, reveal)) = opened {
             self.activate(i, if reveal { How::Reveal } else { How::Open });
         }
         if animating {
@@ -1154,6 +1366,103 @@ fn reveal(scroll: f32, (top, bottom): (f32, f32), view_h: f32) -> f32 {
     }
 }
 
+/// Draw `text` right after the search text, on a rounded tint like Spotlight (the completion,
+/// or the hint to search inside). A leading space stays outside the tint; text that continues
+/// the typed word starts right at the cursor, its tint square there. False when there is no
+/// room for it.
+fn draw_trailing(painter: &egui::Painter, text: &str, out: &egui::text_edit::TextEditOutput, field: Rect, fg: Color32, bg: Color32) -> bool {
+    let font = FontId::proportional(22.0);
+    let gap = if text.starts_with(' ') { painter.layout_no_wrap(" ".into(), font.clone(), fg).size().x } else { 0.0 };
+    let pad_l = if gap > 0.0 { COMPLETION_PAD } else { 0.0 };
+    let x = out.galley_pos.x + out.galley.size().x + gap;
+    let max_w = field.right() - x - pad_l - COMPLETION_PAD;
+    if max_w < 24.0 {
+        return false;
+    }
+    let galley = one_line(painter, text.trim_start(), font, fg, max_w);
+    let text_pos = pos2(x + pad_l, out.galley_pos.y);
+    // The line's top has room for accents the text rarely has: start lower, so the tint sits
+    // evenly around the letters, descenders included.
+    let pill = Rect::from_min_size(text_pos, galley.size())
+        .with_min_y(text_pos.y + 6.0)
+        .with_min_x(x)
+        .with_max_x(text_pos.x + galley.size().x + COMPLETION_PAD);
+    let corners = if gap > 0.0 { CornerRadius::same(7) } else { CornerRadius { nw: 0, sw: 0, ne: 7, se: 7 } };
+    let clip = painter.with_clip_rect(field);
+    clip.rect_filled(pill, corners, bg);
+    clip.galley(text_pos, galley, fg);
+    true
+}
+
+fn push_section(title: String, section: Vec<Item>, items: &mut Vec<Item>, rows: &mut Vec<Row>) {
+    if section.is_empty() {
+        return;
+    }
+    rows.push(Row::Header(title));
+    for it in section {
+        rows.push(Row::Item(items.len()));
+        items.push(it);
+    }
+}
+
+/// Draw a result icon centred at `center`: the shell icon for a path, or a glyph on a tile.
+/// `selected`: on the accent highlight, where the tile gets a light rim.
+fn draw_icon(painter: &egui::Painter, icons: &mut Icons, icon: &Icon, center: Pos2, selected: bool, p: &Palette) {
+    match icon {
+        Icon::Path(path, kind) => {
+            let ppp = painter.ctx().pixels_per_point();
+            if let Some(tex) = icons.get(path, *kind, icons::pixel_size(ppp)) {
+                draw_texture(painter, tex, center);
+            }
+        }
+        Icon::Glyph(ch, tint) => {
+            let [r, g, b] = if *tint == Tint::Accent { [p.accent.r(), p.accent.g(), p.accent.b()] } else { tint.rgb() };
+            let tile = Rect::from_center_size(center, vec2(icons::ICON_PT, icons::ICON_PT)).shrink(1.0);
+            painter.rect_filled(tile, CornerRadius::same(8), Color32::from_rgb(r, g, b));
+            // A soft top highlight gives the tile some depth.
+            let hi = Rect::from_min_max(tile.min, pos2(tile.max.x, tile.center().y));
+            painter.rect_filled(hi, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, Color32::from_rgba_unmultiplied(255, 255, 255, 28));
+            if selected {
+                painter.rect_stroke(tile, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(90)), egui::StrokeKind::Inside);
+            }
+            painter.text(tile.center(), Align2::CENTER_CENTER, *ch, icon_font(15.5), Color32::WHITE);
+        }
+    }
+}
+
+/// An icon texture, exactly the physical pixels it has, on whole pixels.
+fn draw_texture(painter: &egui::Painter, tex: egui::TextureId, center: Pos2) {
+    let r = icons::icon_rect(center, painter.ctx().pixels_per_point());
+    painter.image(tex, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+}
+
+/// What the search field's right-hand icon shows for an item (issue #52): the program that
+/// opens it, where that is not simply the item's own icon.
+#[derive(Debug, PartialEq)]
+enum Opener {
+    /// The item's own icon, as in its row.
+    Row,
+    /// The program Windows opens this file type (".pdf") or protocol ("http") with.
+    Assoc(String),
+    /// Explorer, for folders.
+    Explorer,
+}
+
+fn opener(item: &Item) -> Opener {
+    match (&item.icon, &item.action) {
+        (Icon::Path(_, Kind::Folder), _) => Opener::Explorer,
+        (Icon::Path(path, kind), _) if icons::has_own_icon(path, *kind) => Opener::Row,
+        (Icon::Path(path, Kind::File), _) => {
+            let ext = icons::extension(path);
+            if ext.is_empty() { Opener::Row } else { Opener::Assoc(format!(".{ext}")) }
+        }
+        (Icon::Glyph(..), Action::Open(url)) if url.starts_with("http://") || url.starts_with("https://") => {
+            Opener::Assoc("http".into())
+        }
+        _ => Opener::Row,
+    }
+}
+
 /// Text of the key hint on the selected row.
 fn enter_hint(item: &Item, confirming: bool) -> String {
     match &item.action {
@@ -1177,7 +1486,7 @@ fn footer_actions(item: &Item) -> Vec<(&'static str, &'static str)> {
             out.push(("launcher.footer.open", "Enter"));
         }
         (Action::Open(u), None) if u.starts_with("http") => out.push(("launcher.footer.open_in_browser", "Enter")),
-        (Action::Open(_), None) | (Action::Launch { .. }, _) => out.push(("launcher.footer.open", "Enter")),
+        (Action::Open(_), None) | (Action::Launch { .. } | Action::OpenWith { .. }, _) => out.push(("launcher.footer.open", "Enter")),
         (Action::Copy(_), _) => out.push(("launcher.footer.copy", "Enter")),
         (Action::Run(_), _) => {
             out.push(("launcher.footer.admin", "Ctrl+Shift+Enter"));
@@ -1354,6 +1663,55 @@ mod tests {
         let mut rows = vec![Row::Header("Top".into()), Row::Item(0), Row::Header("Files".into())];
         rows.extend((1..=n).map(Row::Item));
         rows
+    }
+
+    fn file(path: &str, kind: Kind) -> Item {
+        let item = Item::new("x", "", Icon::Path(path.into(), kind), Action::Open(path.into()));
+        Item { remember: true, path: path.into(), ..item }
+    }
+
+    #[test]
+    fn files_show_the_program_that_opens_their_type() {
+        assert_eq!(opener(&file(r"C:\a\Report.PDF", Kind::File)), Opener::Assoc(".pdf".into()));
+        assert_eq!(opener(&file(r"C:\a\Makefile", Kind::File)), Opener::Row, "no type, no program");
+    }
+
+    #[test]
+    fn programs_shortcuts_and_windows_show_their_own_icon() {
+        assert_eq!(opener(&file(r"C:\x\git.exe", Kind::File)), Opener::Row);
+        assert_eq!(opener(&file(r"C:\x\Chrome.lnk", Kind::App)), Opener::Row);
+        assert_eq!(opener(&file("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", Kind::App)), Opener::Row);
+        let window = Item::new("Doc", "", Icon::Path(r"C:\x\WINWORD.EXE".into(), Kind::File), Action::Switch(1));
+        assert_eq!(opener(&window), Opener::Row);
+    }
+
+    #[test]
+    fn folders_show_explorer() {
+        assert_eq!(opener(&file(r"C:\Users", Kind::Folder)), Opener::Explorer);
+    }
+
+    #[test]
+    fn web_rows_show_the_browser_and_other_glyph_rows_their_tile() {
+        let web = Item::new("rust", "", Icon::Glyph(glyph::GLOBE, Tint::Blue), Action::Open("https://example.com/?q=rust".into()));
+        assert_eq!(opener(&web), Opener::Assoc("http".into()));
+        let settings = Item::new("Display", "", Icon::Glyph(glyph::DISPLAY, Tint::Blue), Action::Open("ms-settings:display".into()));
+        assert_eq!(opener(&settings), Opener::Row);
+        let calc = Item::new("36", "", Icon::Glyph(glyph::CALC, Tint::Orange), Action::Copy("36".into()));
+        assert_eq!(opener(&calc), Opener::Row);
+    }
+
+    #[test]
+    fn names_and_answers_complete_but_rows_restating_the_search_do_not() {
+        let glyph_row = |g, action| Item::new("t", "", Icon::Glyph(g, Tint::Blue), action);
+        assert!(file(r"C:\a\b.txt", Kind::File).completes());
+        assert!(Item::new("Doc", "", Icon::Path(r"C:\x\WINWORD.EXE".into(), Kind::File), Action::Switch(1)).completes());
+        assert!(glyph_row(glyph::DISPLAY, Action::Open("ms-settings:display".into())).completes());
+        assert!(glyph_row(glyph::CALC, Action::Copy("36".into())).completes());
+        assert!(!glyph_row(glyph::GLOBE, Action::Open("https://example.com/?q=rust".into())).completes(), "web search");
+        assert!(!glyph_row(glyph::LINK, Action::Open("https://example.com".into())).completes(), "address");
+        assert!(!glyph_row(glyph::TERMINAL, Action::Run("dir".into())).completes(), "command line");
+        assert!(!glyph_row(glyph::BOOK, Action::Copy("apple".into())).completes(), "dictionary");
+        assert!(!glyph_row(glyph::WARNING, Action::StartEverything).completes(), "information");
     }
 
     #[test]

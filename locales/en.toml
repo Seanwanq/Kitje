@@ -39,6 +39,7 @@ folders = "Folders"
 files = "Files"
 dictionary = "Dictionary"
 web = "Web"
+recent = "Recently changed"
 
 [launcher.footer]
 run_as_admin = "Run as administrator"
@@ -78,6 +79,13 @@ desc = "Web address · opens in your browser"
 [web]
 search = "Search {engine} for “{query}”"
 desc = "Web search · type “{keyword} words” to search {engine} directly"
+
+[scope]
+hint = "Tab to search in {name}"
+placeholder = "Search in {name}"
+open = "Open {address} in {browser}"
+search = "Search “{query}” in {browser}"
+search_desc = "With {engine}"
 
 [shell]
 mode = "Command line"
@@ -180,6 +188,8 @@ dictionary_prefix_desc = "For example “d apple”, “d 苹果”"
 fallback = "Offer a web search below the results"
 fallback_desc = "Searches what you typed with the default engine"
 default_engine = "Default search engine"
+browser_keywords = "Keywords work inside a browser too"
+browser_keywords_desc = "In a browser capsule, “bd weather” searches Baidu; when off, all of it goes to the default engine"
 help = "Type “keyword, space, text” to search with that engine, e.g. “gh egui”. {q} in the address is replaced with what you typed."
 keyword = "Keyword"
 name = "Name"

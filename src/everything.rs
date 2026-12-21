@@ -83,7 +83,8 @@ pub struct Response {
 }
 
 pub enum Request {
-    Search { id: u64, query: String, excludes: Vec<String> },
+    /// `within`: only in this folder and its subfolders (issue #54).
+    Search { id: u64, query: String, excludes: Vec<String>, within: Option<String> },
     /// The user opened this path: rank it higher next time.
     Opened(String),
 }
@@ -92,6 +93,7 @@ struct SearchJob {
     id: u64,
     query: String,
     excludes: Vec<String>,
+    within: Option<String>,
 }
 
 /// The worker's mailbox: "opened" notes are handled at once, only the newest search is kept.
@@ -104,7 +106,7 @@ impl Inbox {
     fn take(&mut self, req: Request) {
         match req {
             Request::Opened(path) => opened(&path),
-            Request::Search { id, query, excludes } => self.pending = Some(SearchJob { id, query, excludes }),
+            Request::Search { id, query, excludes, within } => self.pending = Some(SearchJob { id, query, excludes, within }),
         }
     }
 
@@ -138,7 +140,7 @@ pub fn spawn(on_result: impl Fn() + Send + 'static) -> (Sender<Request>, Receive
             crate::apps::load_now();
             let mut inbox = Inbox { rx: req_rx, pending: None };
             'jobs: while let Some(job) = inbox.next() {
-                let mut search = Search::new(&job.query, &job.excludes);
+                let mut search = Search::new(&job.query, &job.excludes, job.within.as_deref());
                 let send = |search: &Search, done: bool| {
                     let ok = resp_tx
                         .send(Response { id: job.id, hits: search.ranked(), error: search.error.clone(), unreachable: search.unreachable, done })
@@ -149,8 +151,10 @@ pub fn spawn(on_result: impl Fn() + Send + 'static) -> (Sender<Request>, Receive
                 // In fallback mode kitje does not ask Everything at all.
                 let stages = if crate::config::get().use_everything { search.file_stages() } else { Vec::new() };
                 let last = stages.len();
-                // Stage 0: apps and history, no Everything round trip.
-                search.add_local();
+                // Stage 0: apps and history, no Everything round trip (not inside a folder).
+                if search.within.is_none() {
+                    search.add_local();
+                }
                 if !send(&search, last == 0) {
                     break;
                 }
@@ -272,6 +276,8 @@ struct Search {
     /// Lowercase path fragments to drop. Filtered here, not in the Everything query:
     /// path filters there make Everything build the full path of every match (20× slower).
     excludes: Vec<String>,
+    /// Only in this folder and its subfolders, without a trailing backslash (issue #54).
+    within: Option<String>,
     hits: Vec<Hit>,
     seen: HashSet<String>,
     error: Option<String>,
@@ -279,13 +285,26 @@ struct Search {
 }
 
 impl Search {
-    fn new(q: &str, excludes: &[String]) -> Self {
+    fn new(q: &str, excludes: &[String], within: Option<&str>) -> Self {
         let q = q.trim().to_string();
         let mut excludes: Vec<String> = excludes.iter().map(|e| e.to_lowercase()).collect();
-        // Start-menu shortcuts are already listed as apps.
-        excludes.extend(start_menu_roots().into_iter().map(|r| r.to_lowercase()));
+        // Start-menu shortcuts are already listed as apps; inside a folder, show what is there.
+        if within.is_none() {
+            excludes.extend(start_menu_roots().into_iter().map(|r| r.to_lowercase()));
+        }
+        let within = within.map(|w| w.trim_end_matches('\\').to_string());
         let matcher = Needle::new(&q, crate::config::get().pinyin);
-        Self { needle: q.to_lowercase(), matcher, q, excludes, hits: Vec::new(), seen: HashSet::new(), error: None, unreachable: false }
+        Self {
+            needle: q.to_lowercase(),
+            matcher,
+            q,
+            excludes,
+            within,
+            hits: Vec::new(),
+            seen: HashSet::new(),
+            error: None,
+            unreachable: false,
+        }
     }
 
     fn ranked(&self) -> Vec<Hit> {
@@ -324,19 +343,7 @@ impl Search {
     }
 
     fn file_stages(&self) -> Vec<Stage> {
-        if self.q.is_empty() {
-            return Vec::new();
-        }
-        let plain = !self.q.contains([' ', ':', '"', '\\', '*', '?', '|', '<', '>']);
-        let mut stages = Vec::new();
-        if plain {
-            stages.push(Stage { search: format!("startwith:\"{}\"", self.q), max: 400, recency: 40 });
-        }
-        // One letter: names starting with it are what you want (and "contains" is 10k+ hits).
-        if !plain || self.q.chars().count() > 1 {
-            stages.push(Stage { search: self.q.clone(), max: 500, recency: 60 });
-        }
-        stages
+        file_stages(&self.q, self.within.as_deref())
     }
 
     /// Run one Everything query. Returns false when Everything can't be used.
@@ -375,6 +382,10 @@ impl Search {
         let runs = r.run_count.max(crate::history::count(&path));
         let depth = r.dir.matches('\\').count() as i64;
         let mut score = m + run_bonus(runs) + recency_bonus - depth * 4 + location_bonus(&r.dir);
+        // Inside a folder, what is right in it comes before what is deeper down.
+        if self.within.as_deref().is_some_and(|w| r.dir.trim_end_matches('\\').eq_ignore_ascii_case(w)) {
+            score += 150;
+        }
         let kind = if r.folder { Kind::Folder } else { Kind::File };
         if kind == Kind::Folder {
             score += 20;
@@ -385,10 +396,34 @@ impl Search {
     }
 }
 
+/// The Everything queries for `q`, in order. Inside a folder, every query is limited to it (a
+/// term with a backslash matches the full path), and an empty `q` lists the folder itself,
+/// newest first.
+fn file_stages(q: &str, within: Option<&str>) -> Vec<Stage> {
+    let scope = within.map(|w| format!("\"{w}\\\" ")).unwrap_or_default();
+    if q.is_empty() {
+        return match within {
+            Some(w) => vec![Stage { search: format!("parent:\"{w}\""), max: 200, recency: 200 }],
+            None => Vec::new(),
+        };
+    }
+    let plain = !q.contains([' ', ':', '"', '\\', '*', '?', '|', '<', '>']);
+    let mut stages = Vec::new();
+    if plain {
+        stages.push(Stage { search: format!("{scope}startwith:\"{q}\""), max: 400, recency: 40 });
+    }
+    // One letter: names starting with it are what you want (and "contains" is 10k+ hits).
+    // Inside a folder there are few enough files to ask for both at once.
+    if !plain || q.chars().count() > 1 || within.is_some() {
+        stages.push(Stage { search: format!("{scope}{q}"), max: 500, recency: 60 });
+    }
+    stages
+}
+
 /// All stages at once, for `kitje --query`.
 pub fn search_all(q: &str, excludes: &[String]) -> (Vec<Hit>, Option<String>) {
     crate::apps::load_now();
-    let mut search = Search::new(q, excludes);
+    let mut search = Search::new(q, excludes, None);
     search.add_local();
     for stage in search.file_stages() {
         if !search.run(&stage) {
@@ -450,3 +485,38 @@ fn run_bonus(run_count: u32) -> i64 {
 
 /// Direct matching only: Everything's file names never match by pinyin.
 pub use crate::matching::direct_score as match_score;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn searches(q: &str, within: Option<&str>) -> Vec<String> {
+        file_stages(q, within).into_iter().map(|s| s.search).collect()
+    }
+
+    #[test]
+    fn plain_search_has_no_folder() {
+        assert_eq!(searches("chr", None), ["startwith:\"chr\"", "chr"]);
+        assert_eq!(searches("c", None), ["startwith:\"c\""]);
+        assert!(searches("", None).is_empty());
+    }
+
+    #[test]
+    fn inside_a_folder_every_query_is_limited_to_it() {
+        let w = Some(r"C:\Users\me\project1");
+        assert_eq!(searches("chr", w), [r#""C:\Users\me\project1\" startwith:"chr""#, r#""C:\Users\me\project1\" chr"#]);
+        // One letter: few files in a folder, so "contains" too.
+        assert_eq!(searches("c", w).len(), 2);
+    }
+
+    #[test]
+    fn an_empty_query_inside_a_folder_lists_the_folder() {
+        assert_eq!(searches("", Some(r"D:\work")), [r#"parent:"D:\work""#]);
+    }
+
+    #[test]
+    fn a_trailing_backslash_on_the_folder_is_dropped() {
+        let search = Search::new("x", &[], Some(r"C:\a\"));
+        assert_eq!(search.within.as_deref(), Some(r"C:\a"));
+    }
+}

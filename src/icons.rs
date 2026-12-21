@@ -15,10 +15,10 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromIDList, SHCreateItemFromParsingName, SHSimpleIDListFromPath,
-    SIIGBF_ICONONLY,
+    ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_NOTRUNCATE, ASSOCSTR, ASSOCSTR_APPID, ASSOCSTR_EXECUTABLE, AssocQueryStringW, IShellItemImageFactory, SHCreateItemFromIDList,
+    SHCreateItemFromParsingName, SHSimpleIDListFromPath, SIIGBF_ICONONLY,
 };
-use windows::core::HSTRING;
+use windows::core::{HSTRING, PWSTR};
 
 use crate::everything::Kind;
 
@@ -27,7 +27,12 @@ pub const ICON_PT: f32 = 30.0;
 
 /// Side of a result icon in physical pixels at this display scale.
 pub fn pixel_size(pixels_per_point: f32) -> u32 {
-    (ICON_PT * pixels_per_point).round() as u32
+    pixel_size_pt(ICON_PT, pixels_per_point)
+}
+
+/// Side of an icon `pt` points square in physical pixels at this display scale.
+pub fn pixel_size_pt(pt: f32, pixels_per_point: f32) -> u32 {
+    (pt * pixels_per_point).round() as u32
 }
 
 /// Where to draw an icon centred near `center`: exactly `pixel_size` physical pixels square,
@@ -51,6 +56,8 @@ struct Job {
     /// Ask by file type only (fast, no disk access).
     generic: bool,
     folder: bool,
+    /// Not `path`'s icon but that of the program opening this (".pdf", "http").
+    assoc: Option<String>,
     /// Side in physical pixels.
     px: u32,
 }
@@ -65,8 +72,6 @@ pub struct Icons {
     tx: Sender<Job>,
     rx: Receiver<(String, Option<ColorImage>)>,
     cache: HashMap<String, Slot>,
-    /// The size the cache holds; a new display scale empties it.
-    px: u32,
 }
 
 impl Icons {
@@ -80,7 +85,10 @@ impl Icons {
                     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 }
                 while let Ok(job) = job_rx.recv() {
-                    let img = load(&job);
+                    let img = match &job.assoc {
+                        Some(assoc) => load_opener(assoc, job.px),
+                        None => load(&job),
+                    };
                     if done_tx.send((job.key, img)).is_err() {
                         break;
                     }
@@ -88,13 +96,13 @@ impl Icons {
                 }
             })
             .expect("spawn icon thread");
-        Self { tx, rx, cache: HashMap::new(), px: 0 }
+        Self { tx, rx, cache: HashMap::new() }
     }
 
     /// Pick up icons the worker has finished.
     pub fn poll(&mut self, ctx: &egui::Context) {
         for (key, img) in self.rx.try_iter() {
-            // Finished after the display scale changed: not needed any more.
+            // Trimmed from the cache meanwhile: not needed any more.
             if !self.cache.contains_key(&key) {
                 continue;
             }
@@ -108,12 +116,22 @@ impl Icons {
 
     /// The icon for a result at `px` physical pixels, or None while it is still loading.
     pub fn get(&mut self, path: &str, kind: Kind, px: u32) -> Option<egui::TextureId> {
-        if px != self.px {
-            self.cache.clear();
-            self.px = px;
-        }
         let (key, generic) = key_for(path, kind, px);
-        if let Some(slot) = self.cache.get(&key) {
+        self.lookup(Job { key, path: path.to_string(), generic, folder: kind == Kind::Folder, assoc: None, px })
+    }
+
+    /// The icon of the program Windows opens `assoc` with (a file type such as ".pdf", or a
+    /// protocol such as "http"), or None while loading or when there is none.
+    pub fn opener(&mut self, assoc: &str, px: u32) -> Option<egui::TextureId> {
+        let assoc = assoc.to_lowercase();
+        let key = format!("open:{assoc}@{px}");
+        self.lookup(Job { key, path: String::new(), generic: false, folder: false, assoc: Some(assoc), px })
+    }
+
+    fn lookup(&mut self, job: Job) -> Option<egui::TextureId> {
+        // Keys carry the size, so several sizes (rows, the capsule) and display scales share
+        // the cache; it is trimmed when it grows.
+        if let Some(slot) = self.cache.get(&job.key) {
             return match slot {
                 Slot::Ready(t) => Some(t.id()),
                 _ => None,
@@ -122,13 +140,21 @@ impl Icons {
         if self.cache.len() > 600 {
             self.cache.retain(|_, s| matches!(s, Slot::Pending));
         }
-        self.cache.insert(key.clone(), Slot::Pending);
-        let _ = self.tx.send(Job { key, path: path.to_string(), generic, folder: kind == Kind::Folder, px });
+        self.cache.insert(job.key.clone(), Slot::Pending);
+        let _ = self.tx.send(job);
         None
     }
 }
 
-fn extension(path: &str) -> String {
+/// Whether a result has an icon of its own (programs, shortcuts, folders …) rather than
+/// its file type's.
+pub fn has_own_icon(path: &str, kind: Kind) -> bool {
+    matches!(kind, Kind::App | Kind::Folder)
+        || matches!(extension(path).as_str(), "exe" | "lnk" | "ico" | "url" | "appref-ms" | "msc" | "cpl" | "scr" | "dll")
+}
+
+/// A file's extension in lower case, without the dot; empty when it has none.
+pub fn extension(path: &str) -> String {
     let name = path.rsplit('\\').next().unwrap_or(path);
     name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default()
 }
@@ -136,10 +162,11 @@ fn extension(path: &str) -> String {
 /// Cache key, and whether the icon is just the file type's. Executables, shortcuts and
 /// folders have their own icons; other files share their type's icon.
 fn key_for(path: &str, kind: Kind, px: u32) -> (String, bool) {
-    let ext = extension(path);
-    let own = matches!(kind, Kind::App | Kind::Folder)
-        || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "appref-ms" | "msc" | "cpl" | "scr" | "dll");
-    if own { (format!("{}@{px}", path.to_lowercase()), false) } else { (format!("*.{ext}@{px}"), true) }
+    if has_own_icon(path, kind) {
+        (format!("{}@{px}", path.to_lowercase()), false)
+    } else {
+        (format!("*.{}@{px}", extension(path)), true)
+    }
 }
 
 /// A shell item to ask for the icon.
@@ -215,8 +242,39 @@ unsafe fn bitmap_pixels(hbm: HBITMAP) -> Option<(usize, usize, Vec<u8>)> {
     }
 }
 
+/// The icon of the program Windows opens `assoc` (".pdf", "http") with: by its app ID through
+/// the Apps folder (works for Store apps, whose exe is out of reach), else by its exe.
+fn load_opener(assoc: &str, px: u32) -> Option<ColorImage> {
+    let by_app = || {
+        let id = assoc_string(assoc, ASSOCSTR_APPID)?;
+        load(&Job { key: String::new(), path: format!("shell:AppsFolder\\{id}"), generic: false, folder: false, assoc: None, px })
+    };
+    let by_exe = || {
+        let exe = assoc_string(assoc, ASSOCSTR_EXECUTABLE)?;
+        load(&Job { key: String::new(), path: exe, generic: false, folder: false, assoc: None, px })
+    };
+    by_app().or_else(by_exe)
+}
+
+/// One string Windows associates with `assoc` (".pdf", "http").
+fn assoc_string(assoc: &str, what: ASSOCSTR) -> Option<String> {
+    unsafe {
+        let assoc = HSTRING::from(assoc);
+        let mut len = 0u32;
+        let _ = AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOTRUNCATE, what, &assoc, None, None, &mut len);
+        if len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; len as usize];
+        AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOTRUNCATE, what, &assoc, None, Some(PWSTR(buf.as_mut_ptr())), &mut len).ok().ok()?;
+        let s = String::from_utf16_lossy(&buf[..(len as usize).saturating_sub(1)]);
+        (!s.is_empty()).then_some(s)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use eframe::egui::pos2;
 
@@ -270,6 +328,27 @@ mod tests {
         assert!(!exe.1);
     }
 
+    /// Loads the icons of the programs Windows opens some types with. Run by hand:
+    /// `cargo test icons -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn loads_the_icons_of_opening_programs() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        // Text files and links always have a program; the rest only where one is set up.
+        for (assoc, required) in [(".txt", true), ("http", true), (".pdf", false), (".jpg", false), (".docx", false)] {
+            let t = std::time::Instant::now();
+            let img = load_opener(assoc, 38);
+            println!("{assoc}: {:?} in {:.2} ms", img.as_ref().map(|i| i.resolution()), t.elapsed().as_secs_f64() * 1000.0);
+            if required {
+                let img = img.unwrap_or_else(|| panic!("no program icon for {assoc}"));
+                assert_eq!(img.resolution(), [38, 38], "{assoc}");
+            }
+        }
+        assert!(load_opener(".no-such-type-kitje", 38).is_none());
+    }
+
     /// Loads real icons from the shell. Run by hand: `cargo test icons -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -293,7 +372,7 @@ mod tests {
             ("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_string(), Kind::App),
         ] {
             let (_, generic) = key_for(&path, kind, 30);
-            let job = Job { key: String::new(), path: path.clone(), generic, folder: kind == Kind::Folder, px: 38 };
+            let job = Job { key: String::new(), path: path.clone(), generic, folder: kind == Kind::Folder, assoc: None, px: 38 };
             let t = std::time::Instant::now();
             let img = load(&job).unwrap_or_else(|| panic!("no icon for {path}"));
             println!("{path}: {:?} in {:.2} ms", img.resolution(), t.elapsed().as_secs_f64() * 1000.0);

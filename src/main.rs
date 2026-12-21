@@ -4,8 +4,10 @@
 mod app;
 mod apps;
 mod autostart;
+mod browsers;
 mod calc;
 mod catalog;
+mod completion;
 mod config;
 mod currency;
 mod everything;
@@ -26,6 +28,7 @@ mod net;
 mod notify;
 mod online;
 mod plugins;
+mod scope;
 mod settings_ui;
 mod style;
 mod tray;
@@ -208,7 +211,7 @@ fn bench_typing(text: &str, gap_ms: u64) {
         let id = id as u64 + 1;
         sent.push(start.elapsed());
         let _ = writeln!(out, "{:>5} ms  type {:?}", start.elapsed().as_millis(), typed);
-        let _ = tx.send(everything::Request::Search { id, query: typed.clone(), excludes: cfg.exclude.clone() });
+        let _ = tx.send(everything::Request::Search { id, query: typed.clone(), excludes: cfg.exclude.clone(), within: None });
         let until = Instant::now() + Duration::from_millis(gap_ms);
         while let Ok(r) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
             let t = start.elapsed();
