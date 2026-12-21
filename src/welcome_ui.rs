@@ -111,6 +111,10 @@ struct Wizard {
     lang: Lang,
     system_lang: Lang,
     palette: Palette,
+    dark: bool,
+    blur: bool,
+    /// `style::theme_generation` when the palette was made.
+    theme_seen: u64,
     page: usize,
     page_at: Instant,
     /// The page being left, the direction (+1 forward, −1 back) and when it started.
@@ -147,10 +151,12 @@ impl Wizard {
         if let Some(hwnd) = hwnd {
             win::init(hwnd, ctx.clone());
         }
+        style::follow_system(&ctx);
+        let theme_seen = style::theme_generation();
         let cfg = config::reload();
         let dark = style::is_dark(&cfg);
         let blur = win::style_window(dark);
-        ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+        style::set_visuals(&ctx, if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
         let system_lang = i18n::resolve("auto", &i18n::system_language());
         ipc::send(ipc::Msg::WelcomePage(0));
         let lang = i18n::current();
@@ -162,6 +168,9 @@ impl Wizard {
             lang,
             system_lang,
             palette: Palette::new(dark, blur),
+            dark,
+            blur,
+            theme_seen,
             cfg,
             page: 0,
             page_at: Instant::now(),
@@ -346,7 +355,7 @@ impl Wizard {
             }
             let fill = if selected { p.accent } else if hover { p.hover } else { Color32::TRANSPARENT };
             pp.rect_filled(row, CornerRadius::same(10), fill);
-            let fg = if selected { Color32::WHITE } else { p.text };
+            let fg = if selected { p.on_accent } else { p.text };
             if selected {
                 pp.text(pos2(row.left() + 22.0, row.center().y), Align2::CENTER_CENTER, glyph::CHECK, icon_font(13.0), fg);
             }
@@ -361,7 +370,7 @@ impl Wizard {
             }
             if lang == self.system_lang {
                 let (bg, line, text) = if selected {
-                    (Color32::from_white_alpha(51), Color32::from_white_alpha(77), Color32::WHITE)
+                    (style::with_alpha(p.on_accent, 51), style::with_alpha(p.on_accent, 77), p.on_accent)
                 } else {
                     (p.key_bg, p.key_line, p.dim)
                 };
@@ -479,6 +488,16 @@ impl Wizard {
     /// One frame, from either event loop (`window_loop`, or eframe's).
     fn frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        if style::theme_changed(&mut self.theme_seen) {
+            // Windows' colours changed while the wizard is open (issue #56).
+            let dark = style::is_dark(&self.cfg);
+            if dark != self.dark {
+                self.dark = dark;
+                self.blur = win::style_window(dark);
+                style::set_visuals(&ctx, if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+            }
+            self.palette = Palette::new(self.dark, self.blur);
+        }
         let full = ui.max_rect();
         crate::glass::paint_backdrop(ui.painter(), full, self.palette.tint, &mut self.grain);
         // No title bar: drag the window by its background.
@@ -689,7 +708,7 @@ pub(crate) fn keycaps(painter: &egui::Painter, center: Pos2, hotkey: &str, cap: 
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Style {
-    /// Accent fill, white semibold text.
+    /// Accent fill, semibold text (white or black, `style::on_accent`).
     Primary,
     /// A normal button.
     Plain,
@@ -734,7 +753,7 @@ pub(crate) fn button(
         Style::Primary => (
             if hovered { style::mix(p.accent, Color32::WHITE, 0.08) } else { p.accent },
             Color32::TRANSPARENT,
-            Color32::WHITE,
+            p.on_accent,
         ),
         Style::Plain => (if hovered { p.hover } else { p.key_bg }, p.key_line, p.text),
         Style::Ghost => (if hovered { p.hover } else { Color32::TRANSPARENT }, Color32::TRANSPARENT, if hovered { p.text } else { p.dim }),

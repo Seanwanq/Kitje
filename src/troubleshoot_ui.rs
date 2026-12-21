@@ -37,6 +37,8 @@ enum Msg {
 
 struct Troubleshooter {
     colors: Colors,
+    /// `style::theme_generation` when the colours were made.
+    theme_seen: u64,
     facts: Option<Facts>,
     lines: Vec<Line>,
     winget: bool,
@@ -51,6 +53,8 @@ struct Troubleshooter {
 impl Troubleshooter {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         style::install_fonts(&cc.egui_ctx);
+        style::follow_system(&cc.egui_ctx);
+        let theme_seen = style::theme_generation();
         let dark = style::is_dark(&config::get());
         let colors = Colors::new(dark);
         apply_style(&cc.egui_ctx, dark, &colors);
@@ -82,7 +86,7 @@ impl Troubleshooter {
                 }
             }
         });
-        Self { colors, facts: None, lines: Vec::new(), winget: false, stage: None, busy: false, jobs, results }
+        Self { colors, theme_seen, facts: None, lines: Vec::new(), winget: false, stage: None, busy: false, jobs, results }
     }
 
     /// The buttons for a check's fix. Getting Everything means installing it when winget is
@@ -126,6 +130,11 @@ fn label(action: Action) -> String {
 
 impl eframe::App for Troubleshooter {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        if style::theme_changed(&mut self.theme_seen) {
+            let dark = style::is_dark(&config::get());
+            self.colors = Colors::new(dark);
+            apply_style(ui.ctx(), dark, &self.colors);
+        }
         while let Ok(msg) = self.results.try_recv() {
             match msg {
                 Msg::Facts(facts) => {
@@ -228,7 +237,7 @@ fn line_ui(ui: &mut Ui, c: &Colors, line: &Line, facts: Option<&Facts>, actions:
             for (i, &action) in actions.iter().enumerate() {
                 let primary = i == 0 && actions.len() > 1;
                 let text = RichText::new(label(action));
-                let mut button = egui::Button::new(if primary { text.color(Color32::WHITE) } else { text });
+                let mut button = egui::Button::new(if primary { text.color(c.on_accent) } else { text });
                 if primary {
                     button = button.fill(c.accent);
                 }

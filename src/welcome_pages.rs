@@ -96,7 +96,8 @@ fn switch(painter: &Painter, right_center: Pos2, on: f32, p: &Palette) {
     let track = Rect::from_min_size(right_center - vec2(40.0, 11.0), vec2(40.0, 22.0));
     let fill = crate::style::mix(p.key_line, p.accent, on);
     painter.rect_filled(track, CornerRadius::same(11), fill);
-    painter.circle_filled(pos2(track.left() + 11.0 + 18.0 * on, track.center().y), 8.0, Color32::WHITE);
+    let knob = crate::style::mix(Color32::WHITE, p.on_accent, on);
+    painter.circle_filled(pos2(track.left() + 11.0 + 18.0 * on, track.center().y), 8.0, knob);
 }
 
 /// An arc of the 104 px ring, from `start` turns, `length` turns long (0–1), clockwise from the top.
@@ -658,7 +659,8 @@ impl PrefsPage {
             }
             let tile = Rect::from_min_size(pos2(r.left() + 16.0, r.center().y - 16.0), vec2(32.0, 32.0));
             painter.rect_filled(tile, CornerRadius::same(8), row.1);
-            painter.text(tile.center(), Align2::CENTER_CENTER, row.0, icon_font(15.0), Color32::WHITE);
+            let glyph_color = if row.1 == p.accent { p.on_accent } else { Color32::WHITE };
+            painter.text(tile.center(), Align2::CENTER_CENTER, row.0, icon_font(15.0), glyph_color);
             let x = tile.right() + 12.0;
             let text_top = r.center().y - (18.0 + 2.0 + desc.size().y) / 2.0;
             painter.text(pos2(x, text_top + 9.0), Align2::LEFT_CENTER, &row.2, FontId::proportional(14.0), p.text);

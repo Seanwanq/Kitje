@@ -8,8 +8,8 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ, RRF_RT_REG_DWORD, RegCloseKey,
-    RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, KEY_READ, KEY_SET_VALUE, REG_NOTIFY_CHANGE_LAST_SET, REG_SZ, RRF_RT_REG_BINARY,
+    RRF_RT_REG_DWORD, RegCloseKey, RegDeleteValueW, RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW, RegSetValueExW,
 };
 use windows::Win32::System::Threading::{AttachThreadInput, CreateMutexW, GetCurrentProcess, GetCurrentThreadId, SetProcessWorkingSetSize};
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -184,7 +184,7 @@ pub fn use_host_backdrop(hwnd: isize) -> bool {
 
 /// Windows' "Transparency effects" setting.
 pub fn transparency_enabled() -> bool {
-    reg_dword(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("EnableTransparency")) != Some(0)
+    reg_dword(PERSONALIZE_KEY, w!("EnableTransparency")) != Some(0)
 }
 
 fn reg_dword(path: PCWSTR, name: PCWSTR) -> Option<u32> {
@@ -205,19 +205,71 @@ fn reg_dword(path: PCWSTR, name: PCWSTR) -> Option<u32> {
 }
 
 pub fn system_prefers_dark() -> bool {
-    reg_dword(
-        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-        w!("AppsUseLightTheme"),
-    )
+    reg_dword(PERSONALIZE_KEY, w!("AppsUseLightTheme"))
     .map(|v| v == 0)
     .unwrap_or(true)
 }
 
-/// The Windows accent colour as RGB.
+const ACCENT_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent");
+const PERSONALIZE_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+
+/// The Windows accent colour in the seven shades Windows made of it, lightest first: Light3,
+/// Light2, Light1, the accent itself, Dark1, Dark2, Dark3 (issue #56).
+pub fn accent_shades() -> Option<[[u8; 3]; 7]> {
+    // 8 colours as R, G, B, A bytes; the eighth is unused.
+    let mut bytes = [0u8; 32];
+    let mut size = bytes.len() as u32;
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            ACCENT_KEY,
+            w!("AccentPalette"),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(bytes.as_mut_ptr() as *mut c_void),
+            Some(&mut size),
+        )
+    };
+    if ok.is_err() || size < 28 {
+        return None;
+    }
+    Some(std::array::from_fn(|i| [bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2]]))
+}
+
+/// The Windows accent colour as RGB, where `accent_shades` has none. The Start menu's copy,
+/// else DWM's (which can lag behind the colour chosen in Settings).
 pub fn accent_color() -> Option<[u8; 3]> {
     // Stored as 0xAABBGGRR.
-    let v = reg_dword(w!("Software\\Microsoft\\Windows\\DWM"), w!("AccentColor"))?;
+    let v = reg_dword(ACCENT_KEY, w!("AccentColorMenu")).or_else(|| reg_dword(w!("Software\\Microsoft\\Windows\\DWM"), w!("AccentColor")))?;
     Some([(v & 0xff) as u8, ((v >> 8) & 0xff) as u8, ((v >> 16) & 0xff) as u8])
+}
+
+/// Call `changed`, from a background thread, whenever the accent colour or the light/dark
+/// mode changes in Windows' settings. Settings writes several values at once: one call
+/// follows them all, a moment later.
+pub fn watch_theme(changed: fn()) {
+    watch_keys(&[ACCENT_KEY, PERSONALIZE_KEY], changed);
+}
+
+/// Call `changed` after values change in any of these keys under HKEY_CURRENT_USER.
+fn watch_keys(paths: &[PCWSTR], changed: fn()) {
+    for path in paths {
+        let path = path.0 as usize;
+        std::thread::spawn(move || {
+            let mut key = HKEY::default();
+            if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(path as *const u16), None, KEY_NOTIFY, &mut key) }.is_err() {
+                return;
+            }
+            // Blocks until a value in the key changes.
+            while unsafe { RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_LAST_SET, None, false) }.is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                changed();
+            }
+            unsafe {
+                let _ = RegCloseKey(key);
+            }
+        });
+    }
 }
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
@@ -521,4 +573,39 @@ pub fn start_everything() -> bool {
 /// Open the Everything troubleshooter window.
 pub fn open_troubleshooter() {
     crate::notify::OnClick::Troubleshoot.run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    static CHANGED: AtomicBool = AtomicBool::new(false);
+
+    fn reg(args: &[&str]) {
+        assert!(Command::new("reg").args(args).output().expect("reg.exe").status.success(), "reg {args:?}");
+    }
+
+    #[test]
+    fn a_changed_value_is_noticed() {
+        const KEY: &str = r"HKCU\Software\kitje-test-watch";
+        reg(&["add", KEY, "/f"]);
+        watch_keys(&[w!("Software\\kitje-test-watch")], || CHANGED.store(true, Ordering::Relaxed));
+        std::thread::sleep(Duration::from_millis(300));
+        reg(&["add", KEY, "/v", "AccentPalette", "/t", "REG_DWORD", "/d", "1", "/f"]);
+        let start = Instant::now();
+        while !CHANGED.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        reg(&["delete", KEY, "/f"]);
+        assert!(CHANGED.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn the_accent_has_seven_shades_from_light_to_dark() {
+        let Some(shades) = accent_shades() else { return }; // never personalised
+        let light = |[r, g, b]: [u8; 3]| r as u32 + g as u32 + b as u32;
+        assert!(light(shades[1]) > light(shades[4]));
+    }
 }

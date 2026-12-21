@@ -56,12 +56,15 @@ pub(crate) struct Colors {
     pub text: Color32,
     pub dim: Color32,
     pub accent: Color32,
+    /// Text and glyphs on the accent (`style::on_accent`).
+    pub on_accent: Color32,
     pub nav_sel: Color32,
 }
 
 impl Colors {
     pub fn new(dark: bool) -> Self {
-        let accent = style::accent();
+        let accent = style::accent(dark);
+        let on_accent = style::on_accent(accent);
         if dark {
             Self {
                 bg: Color32::from_rgb(32, 32, 35),
@@ -71,6 +74,7 @@ impl Colors {
                 text: Color32::from_rgb(236, 236, 240),
                 dim: Color32::from_rgb(160, 160, 168),
                 accent,
+                on_accent,
                 nav_sel: Color32::from_rgb(50, 50, 55),
             }
         } else {
@@ -82,6 +86,7 @@ impl Colors {
                 text: Color32::from_rgb(26, 26, 30),
                 dim: Color32::from_rgb(100, 100, 108),
                 accent,
+                on_accent,
                 nav_sel: Color32::from_rgb(222, 222, 228),
             }
         }
@@ -95,6 +100,8 @@ pub struct Settings {
     page: Page,
     colors: Colors,
     dark: bool,
+    /// `style::theme_generation` when the colours were made.
+    theme_seen: u64,
     recording: bool,
     hotkey_error: Option<String>,
     autostart: bool,
@@ -106,6 +113,8 @@ impl Settings {
     /// `row` names a row to open at: "hotkey" opens the hotkey, ready for a new one.
     pub fn new(cc: &eframe::CreationContext<'_>, row: Option<&str>) -> Self {
         style::install_fonts(&cc.egui_ctx);
+        style::follow_system(&cc.egui_ctx);
+        let theme_seen = style::theme_generation();
         let cfg = config::reload();
         let dark = style::is_dark(&cfg);
         let s = Self {
@@ -116,6 +125,7 @@ impl Settings {
             page: Page::General,
             colors: Colors::new(dark),
             dark,
+            theme_seen,
             recording: row == Some("hotkey"),
             hotkey_error: None,
             autostart: win::autostart_enabled(),
@@ -138,7 +148,7 @@ pub(crate) fn apply_style(ctx: &egui::Context, dark: bool, c: &Colors) {
         visuals.window_fill = c.card;
         visuals.extreme_bg_color = if dark { Color32::from_rgb(30, 30, 33) } else { Color32::WHITE };
         visuals.selection.bg_fill = c.accent;
-        visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+        visuals.selection.stroke = Stroke::new(1.0, c.on_accent);
         visuals.hyperlink_color = c.accent;
         for w in [
             &mut visuals.widgets.inactive,
@@ -151,8 +161,8 @@ pub(crate) fn apply_style(ctx: &egui::Context, dark: bool, c: &Colors) {
         }
         visuals.widgets.noninteractive.fg_stroke.color = c.text;
         visuals.widgets.inactive.fg_stroke.color = c.text;
-        ctx.set_visuals(visuals);
-        ctx.global_style_mut(|s| {
+        style::set_visuals(ctx, visuals);
+        ctx.all_styles_mut(|s| {
             s.spacing.item_spacing = vec2(8.0, 8.0);
             s.spacing.button_padding = vec2(12.0, 5.0);
             s.spacing.interact_size.y = 30.0;
@@ -195,8 +205,14 @@ impl Settings {
             }
             Err(e) => self.status = Some((tf("settings.save_failed", &[("error", &e.to_string())]), Instant::now())),
         }
+        self.refresh_theme(ctx, false);
+    }
+
+    /// Follow the theme setting and Windows' colours; `always`: remake the colours even if
+    /// light/dark stays (the accent changed).
+    fn refresh_theme(&mut self, ctx: &egui::Context, always: bool) {
         let dark = style::is_dark(&self.cfg);
-        if dark != self.dark {
+        if dark != self.dark || always {
             self.dark = dark;
             self.colors = Colors::new(dark);
             self.apply_style(ctx);
@@ -210,7 +226,7 @@ impl Settings {
             ui.add_space(14.0);
             let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
             ui.painter().rect_filled(r, CornerRadius::same(8), c.accent);
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph::SEARCH, icon_font(14.0), Color32::WHITE);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph::SEARCH, icon_font(14.0), c.on_accent);
             ui.label(RichText::new("kitje").size(17.0).strong().color(c.text));
         });
         ui.add_space(18.0);
@@ -630,6 +646,9 @@ impl Settings {
 impl eframe::App for Settings {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if style::theme_changed(&mut self.theme_seen) {
+            self.refresh_theme(&ctx, true);
+        }
         let c = Colors::new(self.dark);
         egui::Panel::left("nav")
             .exact_size(190.0)
@@ -734,15 +753,15 @@ fn toggle(ui: &mut Ui, on: &mut bool) -> egui::Response {
         resp.mark_changed();
     }
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
-    let accent = style::accent();
     let dark = ui.visuals().dark_mode;
+    let accent = style::accent(dark);
     let off_line = if dark { Color32::from_gray(160) } else { Color32::from_gray(110) };
     let fill = style::mix(Color32::TRANSPARENT, accent, t);
     let painter = ui.painter();
     painter.rect(rect, CornerRadius::same(10), fill, Stroke::new(1.0, style::mix(off_line, accent, t)), egui::StrokeKind::Inside);
     let knob_r = if resp.hovered() { 6.5 } else { 5.5 };
     let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, t);
-    let knob = style::mix(off_line, Color32::WHITE, t);
+    let knob = style::mix(off_line, style::on_accent(accent), t);
     painter.circle_filled(pos2(x, rect.center().y), knob_r, knob);
     resp
 }

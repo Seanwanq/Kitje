@@ -54,8 +54,14 @@ release and fails if the tagged version has no section here.
   `everything-sdk-sys` (GPL-3.0).
 - In the result list, moving the mouse no longer moves the selection: a click selects a row,
   a double click opens it (Ctrl+double click shows it in Explorer).
+- The accent colour follows Windows as it changes, in every kitje window, without reopening
+  it. Like Windows' own controls, a dark window uses a lighter shade of it and a light window
+  a darker one, and text on it is black or white, whichever reads better.
 
 ### Fixed
 
+- The accent colour is the one chosen in Windows Settings; kitje could show an older one.
+- The settings window in dark mode had light buttons and toggles when Windows was in light
+  mode.
 - Quitting kitje also closes the windows it opened (Settings, the welcome guide, the
   Everything troubleshooter), and so does kitje ending unexpectedly.
