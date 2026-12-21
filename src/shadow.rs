@@ -10,14 +10,14 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{CompositionNineGridBrush, CompositionStretch, Compositor};
+use windows::UI::Composition::{CompositionNineGridBrush, CompositionStretch, Compositor, ContainerVisual};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain1;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, HTTRANSPARENT, IsIconic, IsWindowVisible, LWA_ALPHA, RegisterClassW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, HTTRANSPARENT, IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA, RegisterClassW,
     SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, WM_DESTROY, WM_NCHITTEST,
     WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
     WS_EX_TRANSPARENT, WS_POPUP,
@@ -137,6 +137,9 @@ struct Link {
 pub struct Shadow {
     link: &'static Link,
     _target: DesktopWindowTarget,
+    /// Everything in the shadow's window: the shadow, and while the launcher appears or goes
+    /// away, a copy of the glass over it (`glass::Ghost`). Scales and fades as one.
+    pub(crate) outer: ContainerVisual,
     grid: CompositionNineGridBrush,
     // The picture behind the nine-grid, kept alive.
     image: Option<IDXGISwapChain1>,
@@ -157,13 +160,16 @@ impl Shadow {
                 let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)?;
                 let grid = compositor.CreateNineGridBrush()?;
                 grid.SetIsCenterHollow(true)?;
+                let outer = compositor.CreateContainerVisual()?;
+                outer.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
                 let sprite = compositor.CreateSpriteVisual()?;
                 sprite.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
                 sprite.SetBrush(&grid)?;
-                target.SetRoot(&sprite)?;
-                Ok((target, grid))
+                outer.Children()?.InsertAtTop(&sprite)?;
+                target.SetRoot(&outer)?;
+                Ok((target, grid, outer))
             })();
-            let (target, grid) = match built {
+            let (target, grid, outer) = match built {
                 Ok(parts) => parts,
                 Err(e) => {
                     let _ = DestroyWindow(hwnd);
@@ -176,8 +182,18 @@ impl Shadow {
                 return Err(windows::core::Error::from_win32());
             }
             crate::win::drop_dwm_shadow(owner);
-            Ok(Shadow { link, _target: target, grid, image: None })
+            Ok(Shadow { link, _target: target, outer, grid, image: None })
         }
+    }
+
+    /// The shadow's window.
+    pub(crate) fn hwnd(&self) -> isize {
+        self.link.shadow
+    }
+
+    /// How far the shadow's window reaches beyond the glass's: left, top, right, bottom, in pixels.
+    pub(crate) fn margins_px(&self) -> [f32; 4] {
+        [0, 1, 2, 3].map(|i| self.link.margins[i].load(Ordering::Relaxed) as f32)
     }
 
     /// Redraw the shadow for the window's scale (pixels per point).
@@ -221,11 +237,12 @@ unsafe extern "system" fn follow(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
     result
 }
 
-/// Put the shadow around and just below the glass window, or hide it with the window.
+/// Put the shadow around and just below the glass window, or hide it with the window (and
+/// while it is maximized: then it has no edges to cast one).
 unsafe fn place(link: &Link) {
     let (owner, shadow) = (HWND(link.owner as *mut _), HWND(link.shadow as *mut _));
     unsafe {
-        if !IsWindowVisible(owner).as_bool() || IsIconic(owner).as_bool() {
+        if !IsWindowVisible(owner).as_bool() || IsIconic(owner).as_bool() || IsZoomed(owner).as_bool() {
             let _ = ShowWindow(shadow, SW_HIDE);
             return;
         }

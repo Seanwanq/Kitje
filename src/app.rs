@@ -69,6 +69,12 @@ enum ListKey {
     CopyPath,
 }
 
+/// How much of the composition glass's tint covers the blurred backdrop (of 255), dark and
+/// light: little, so the glass looks clear rather than frosted (#58). The dark tint is near
+/// black, so over a bright backdrop the glass still reads as dark and grey text stays legible.
+const GLASS_ALPHA_DARK: u8 = 153;
+const GLASS_ALPHA_LIGHT: u8 = 153;
+
 /// The launcher's colours; the welcome wizard uses them too.
 #[derive(Clone, Copy)]
 pub(crate) struct Palette {
@@ -116,7 +122,7 @@ impl Palette {
                 danger: Color32::from_rgb(255, 105, 97),
                 ok: Color32::from_rgb(48, 209, 88),
                 warn: Color32::from_rgb(255, 179, 64),
-                glass: Color32::from_rgba_unmultiplied(62, 62, 65, 212),
+                glass: Color32::from_rgba_unmultiplied(28, 28, 32, GLASS_ALPHA_DARK),
                 rim: Color32::from_rgba_unmultiplied(255, 255, 255, 60),
             }
         } else {
@@ -136,7 +142,7 @@ impl Palette {
                 danger: Color32::from_rgb(215, 40, 40),
                 ok: Color32::from_rgb(30, 158, 70),
                 warn: Color32::from_rgb(199, 119, 0),
-                glass: Color32::from_rgba_unmultiplied(240, 240, 242, 225),
+                glass: Color32::from_rgba_unmultiplied(240, 240, 242, GLASS_ALPHA_LIGHT),
                 rim: Color32::from_rgba_unmultiplied(0, 0, 0, 64),
             }
         }
@@ -231,8 +237,10 @@ pub struct Kitje {
     /// The results changed: the highlight jumps to the selected row instead of sliding.
     snap_sel: bool,
     last_frame: Instant,
-    /// The acrylic grain, on composition glass.
-    grain: Option<egui::TextureHandle>,
+    /// Since when the launcher has been going away (`win::hide` with animations, #60).
+    closing: Option<Instant>,
+    /// How the glass should move after this frame (`GlassApp::take_motion`).
+    motion: Option<crate::glass::Motion>,
 }
 
 impl Kitje {
@@ -313,7 +321,8 @@ impl Kitje {
             sel_y: None,
             snap_sel: false,
             last_frame: Instant::now(),
-            grain: None,
+            closing: None,
+            motion: None,
         }
     }
 
@@ -332,6 +341,13 @@ impl Kitje {
     fn on_show(&mut self, ctx: &egui::Context) {
         self.cfg = config::get();
         self.refresh_theme(ctx);
+        // The whole glass appears and goes away where it can (#60); elsewhere the content fades
+        // in (`draw`) and the window hides at once.
+        let animated = self.cfg.animations && win::motion();
+        win::set_animated_hide(animated);
+        if win::take_appear() {
+            self.motion = Some(if animated { crate::glass::Motion::In } else { crate::glass::Motion::Rest });
+        }
         crate::apps::refresh_if_stale();
         self.was_focused = false;
         self.composition.reset();
@@ -955,11 +971,12 @@ impl Kitje {
 
         // The backdrop tint is drawn at full strength at once (the acrylic underneath can't
         // fade); the content fades in over it. On composition glass the tint is in the
-        // composition tree, and egui adds the acrylic grain.
-        crate::glass::paint_backdrop(ui.painter(), full, p.tint, &mut self.grain);
+        // composition tree.
+        crate::glass::paint_backdrop(ui.painter(), full, p.tint);
         // Inner corners follow the window's: the rows sit 8 points in.
         let row_radius = if win::glass() { (crate::glass::RADIUS - 8.0) as u8 } else { 9 };
-        let shown = if anim { ease_out(self.shown_at.elapsed().as_secs_f32() / FADE_S) } else { 1.0 };
+        let fade = anim && !win::motion();
+        let shown = if fade { ease_out(self.shown_at.elapsed().as_secs_f32() / FADE_S) } else { 1.0 };
         if shown < 1.0 {
             animating = true;
         }
@@ -1569,6 +1586,10 @@ impl crate::window_loop::GlassApp for Kitje {
     fn glass_colors(&self) -> (Color32, Color32) {
         (self.palette.glass, self.palette.rim)
     }
+
+    fn take_motion(&mut self) -> Option<crate::glass::Motion> {
+        self.motion.take()
+    }
 }
 
 impl Kitje {
@@ -1611,6 +1632,29 @@ impl Kitje {
             }
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+
+        // Going away (#60): the glass plays it, then the window hides. The content stays drawn
+        // (the glass's ghost shows it), but takes no more input.
+        if win::is_closing() {
+            let since = match self.closing {
+                Some(at) => at,
+                None => {
+                    self.motion = Some(crate::glass::Motion::Out);
+                    *self.closing.insert(Instant::now())
+                }
+            };
+            let left = Duration::from_secs_f32(crate::glass::out_seconds()).saturating_sub(since.elapsed());
+            if left.is_zero() {
+                self.closing = None;
+                win::hide_now();
+                return;
+            }
+            ctx.request_repaint_after(left);
+            ctx.input_mut(|i| i.events.clear());
+            self.draw(ui);
+            return;
+        }
+        self.closing = None;
 
         // Hide when another window takes focus.
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);

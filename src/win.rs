@@ -27,6 +27,14 @@ static SHOW_QUERY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None
 static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
 /// The launcher is drawn on composition glass (`glass`) rather than DWM's acrylic.
 static GLASS: AtomicBool = AtomicBool::new(false);
+/// The glass can play the launcher's appearing and going away (`glass::Motion`, #60).
+static MOTION: AtomicBool = AtomicBool::new(false);
+/// `hide` plays the going away first (the launcher sets it from its settings).
+static ANIMATED_HIDE: AtomicBool = AtomicBool::new(false);
+/// The launcher is going away: still shown until the launcher calls `hide_now`.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+/// The last `show` brought the launcher up from hidden (or from going away).
+static APPEAR: AtomicBool = AtomicBool::new(false);
 
 pub fn set_glass(on: bool) {
     GLASS.store(on, Ordering::Relaxed);
@@ -34,6 +42,27 @@ pub fn set_glass(on: bool) {
 
 pub fn glass() -> bool {
     GLASS.load(Ordering::Relaxed)
+}
+
+pub fn set_motion(on: bool) {
+    MOTION.store(on, Ordering::Relaxed);
+}
+
+pub fn motion() -> bool {
+    MOTION.load(Ordering::Relaxed)
+}
+
+pub fn set_animated_hide(on: bool) {
+    ANIMATED_HIDE.store(on, Ordering::Relaxed);
+}
+
+pub fn is_closing() -> bool {
+    CLOSING.load(Ordering::Relaxed)
+}
+
+/// True once after a `show` that brought the launcher up from hidden or going away.
+pub fn take_appear() -> bool {
+    APPEAR.swap(false, Ordering::Relaxed)
 }
 
 fn hwnd() -> Option<HWND> {
@@ -57,9 +86,10 @@ fn is_foreground() -> bool {
     hwnd().is_some_and(|h| unsafe { GetForegroundWindow() } == h)
 }
 
-/// The global shortcut: open the launcher, or close it if it is already in front.
+/// The global shortcut: open the launcher, or close it if it is already in front. While it is
+/// going away, it comes back.
 pub fn toggle() {
-    if is_shown() && is_foreground() {
+    if is_shown() && is_foreground() && !is_closing() {
         hide();
     } else {
         show();
@@ -68,6 +98,10 @@ pub fn toggle() {
 
 pub fn show() {
     let Some(h) = hwnd() else { return };
+    let closing = CLOSING.swap(false, Ordering::Relaxed);
+    if closing || !is_shown() {
+        APPEAR.store(true, Ordering::Relaxed);
+    }
     unsafe {
         // Centre horizontally on the monitor under the mouse, a little above the middle.
         let mut cursor = POINT::default();
@@ -93,7 +127,23 @@ pub fn show() {
     }
 }
 
+/// Close the launcher: with animations, it goes away first (the launcher plays that and then
+/// calls `hide_now`); otherwise it is hidden at once.
 pub fn hide() {
+    if ANIMATED_HIDE.load(Ordering::Relaxed) && is_shown() {
+        if !CLOSING.swap(true, Ordering::Relaxed)
+            && let Some(ctx) = CTX.get()
+        {
+            ctx.request_repaint();
+        }
+        return;
+    }
+    hide_now();
+}
+
+/// Hide the launcher at once.
+pub fn hide_now() {
+    CLOSING.store(false, Ordering::Relaxed);
     if let Some(h) = hwnd() {
         unsafe {
             let _ = ShowWindow(h, SW_HIDE);

@@ -57,6 +57,14 @@ release and fails if the tagged version has no section here.
 - The accent colour follows Windows as it changes, in every kitje window, without reopening
   it. Like Windows' own controls, a dark window uses a lighter shade of it and a light window
   a darker one, and text on it is black or white, whichever reads better.
+- The launcher's and the welcome wizard's glass is clear instead of frosted: a lighter tint,
+  no grain, and the colours behind it more vivid.
+- On Windows 11 the launcher opens by shrinking into place out of a blur and closes by growing
+  away into one, instead of fading in and vanishing.
+- The settings window and the Everything troubleshooter have kitje's own title bar instead of
+  the system's, with rounded corners and the launcher's glass: behind the settings sidebar and
+  behind the whole troubleshooter. They still drag, snap (including snap layouts on the
+  maximize button), resize and maximize like any window.
 
 ### Fixed
 
