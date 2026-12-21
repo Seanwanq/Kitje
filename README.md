@@ -6,7 +6,7 @@ A small, fast Spotlight-style launcher for Windows, written in Rust. File search
 
 - **Default shortcut `Alt+Space`** (changeable in Settings). Press it again, press `Esc`, or click elsewhere to hide the window.
 - Spotlight-style look: Windows 11 acrylic blur, rounded corners, light/dark theme follows the system, highlight in the system accent colour, Segoe Fluent icons, a footer showing what each key does
-- Animations (can be turned off): the window fades in, its height follows the list smoothly, the selection slides, new rows fade in
+- Animations (can be turned off): on Windows 11 the window shrinks into place out of a blur as it opens and grows away into one as it closes (elsewhere it fades in), its height follows the list smoothly, the selection slides, new rows fade in
 - Sections: Top Hit / Applications / Commands & Settings / Windows / Folders / Files / Dictionary / Web
 - Ranking learns: items you've opened rank higher
 - Lives in the tray; starts hidden; about 0 CPU and ~2 MB working set while idle. Running `kitje.exe` again opens the launcher.

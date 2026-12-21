@@ -12,13 +12,19 @@
 //!
 //! Unlike system acrylic there is no grain and the tint lets most of the backdrop through (#58):
 //! clear glass rather than frosted. The saturation keeps that from looking grey.
+//!
+//! Appearing and going away (#60) are played by a copy of these layers in the shadow's window
+//! (`Ghost`), which is big enough for the glass to grow.
+
+use std::time::{Duration, Instant};
 
 use eframe::egui::Color32;
 use windows::System::DispatcherQueueController;
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    CompositionBrush, CompositionColorBrush, CompositionNineGridBrush, CompositionStretch, Compositor, ContainerVisual,
+    CompositionBrush, CompositionColorBrush, CompositionEasingFunction, CompositionEffectBrush, CompositionNineGridBrush, CompositionStretch,
+    CompositionSurfaceBrush, Compositor, ContainerVisual, SpriteVisual,
 };
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain1;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
@@ -26,8 +32,11 @@ use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DQTAT_COM_N
 use windows::Foundation::{IPropertyValue, PropertyValue};
 use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffect_Impl, IGraphicsEffectSource, IGraphicsEffectSource_Impl};
 use windows::UI::Composition::CompositionEffectSourceParameter;
-use windows::Win32::System::WinRT::Graphics::Direct2D::{GRAPHICS_EFFECT_PROPERTY_MAPPING, IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl};
-use windows::core::{GUID, HSTRING, Interface, PCWSTR, implement};use windows_numerics::Vector2;
+use windows::Win32::System::WinRT::Graphics::Direct2D::{
+    GRAPHICS_EFFECT_PROPERTY_MAPPING, GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT, IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl,
+};
+use windows::core::{GUID, HSTRING, Interface, PCWSTR, implement};
+use windows_numerics::{Vector2, Vector3};
 
 use crate::d3d::Gpu;
 
@@ -130,6 +139,8 @@ struct D2dEffect {
     id: GUID,
     properties: Vec<IPropertyValue>,
     sources: Vec<IGraphicsEffectSource>,
+    /// Properties composition can animate, by name ("BlurAmount") and index.
+    named: &'static [(&'static str, u32)],
 }
 
 /// CLSID_D2D1Composite.
@@ -138,10 +149,27 @@ const D2D1_COMPOSITE_MODE_DESTINATION_IN: u32 = 3;
 /// CLSID_D2D1ColorMatrix.
 const D2D1_COLOR_MATRIX: GUID = GUID::from_u128(0x921f03d6_641c_47df_852d_b4bb6153ae11);
 const D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED: u32 = 1;
+/// CLSID_D2D1GaussianBlur.
+const D2D1_GAUSSIAN_BLUR: GUID = GUID::from_u128(0x1feb6d69_2fe6_4ac9_8c58_1d7f93e7a6a5);
+const D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED: u32 = 1;
+const D2D1_BORDER_MODE_SOFT: u32 = 0;
+/// The ghost's blur, as composition animates it: "<effect name>.<property name>".
+const BLUR_AMOUNT: &str = "Blur.BlurAmount";
 
 impl D2dEffect {
     fn effect(name: &str, id: GUID, properties: Vec<IPropertyValue>, sources: Vec<IGraphicsEffectSource>) -> IGraphicsEffect {
-        D2dEffect { name: std::sync::Mutex::new(HSTRING::from(name)), id, properties, sources }.into()
+        D2dEffect { name: std::sync::Mutex::new(HSTRING::from(name)), id, properties, sources, named: &[] }.into()
+    }
+
+    /// `source` blurred, its standard deviation animatable as `BLUR_AMOUNT` (GaussianBlur).
+    fn blur(source: IGraphicsEffectSource) -> windows::core::Result<IGraphicsEffect> {
+        let properties = vec![
+            PropertyValue::CreateSingle(0.0)?.cast()?,
+            PropertyValue::CreateUInt32(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED)?.cast()?,
+            PropertyValue::CreateUInt32(D2D1_BORDER_MODE_SOFT)?.cast()?,
+        ];
+        let name = std::sync::Mutex::new(HSTRING::from("Blur"));
+        Ok(D2dEffect { name, id: D2D1_GAUSSIAN_BLUR, properties, sources: vec![source], named: &[("BlurAmount", 0)] }.into())
     }
 
     /// The first source, kept where the second is opaque (Composite, "destination in").
@@ -180,9 +208,16 @@ impl IGraphicsEffectD2D1Interop_Impl for D2dEffect_Impl {
         Ok(self.id)
     }
 
-    fn GetNamedPropertyMapping(&self, _name: &PCWSTR, _index: *mut u32, _mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING) -> windows::core::Result<()> {
-        // Nothing here is animated by name.
-        Err(windows::Win32::Foundation::E_INVALIDARG.into())
+    fn GetNamedPropertyMapping(&self, name: &PCWSTR, index: *mut u32, mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING) -> windows::core::Result<()> {
+        let name = unsafe { name.to_string() }.unwrap_or_default();
+        let Some(&(_, i)) = self.named.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) else {
+            return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+        };
+        unsafe {
+            *index = i;
+            *mapping = GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
+        }
+        Ok(())
     }
 
     fn GetPropertyCount(&self) -> windows::core::Result<u32> {
@@ -219,11 +254,74 @@ pub struct Glass {
     ring_mask: CompositionNineGridBrush,
     // The pictures behind the masks, kept alive.
     images: Vec<IDXGISwapChain1>,
-    content: Option<windows::UI::Composition::SpriteVisual>,
+    content: Option<SpriteVisual>,
+    /// egui's picture as a brush, for the ghost too.
+    content_brush: Option<CompositionSurfaceBrush>,
     /// The shadow shaped like the glass; without it, DWM's square one stays.
     shadow: Option<crate::shadow::Shadow>,
+    /// The glass again, in the shadow's window, for appearing and going away (#60).
+    ghost: Option<Ghost>,
+    motion: MotionState,
+    hwnd: isize,
     scale: f32,
     colors: (Color32, Color32),
+}
+
+/// How the launcher appears and goes away (#60).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Motion {
+    /// From a little bigger, see-through and blurred, to the glass as it is.
+    In,
+    /// The other way, as the launcher goes away (it is hidden once this has played).
+    Out,
+    /// The glass as it is at once, without moving.
+    Rest,
+}
+
+/// Where the glass's motion stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MotionState {
+    /// The glass itself shows; the ghost is hidden.
+    Rest,
+    /// The ghost is coming in, until then.
+    In(Instant),
+    /// The ghost went (or is going) away; the glass shows nothing.
+    Out,
+}
+
+/// While appearing it is this much bigger, faded out and this blurred (in points).
+const GHOST_SCALE: f32 = 1.06;
+const GHOST_BLUR: f32 = 8.0;
+/// How long appearing and going away take, in seconds.
+const IN_S: f32 = 0.2;
+const OUT_S: f32 = 0.15;
+
+/// `KITJE_MOTION_SLOW=10` plays appearing and going away ten times slower, to look at them.
+fn slow() -> f32 {
+    static SLOW: std::sync::LazyLock<f32> =
+        std::sync::LazyLock::new(|| std::env::var("KITJE_MOTION_SLOW").ok().and_then(|v| v.parse().ok()).filter(|s: &f32| *s > 0.0).unwrap_or(1.0));
+    *SLOW
+}
+
+pub fn in_seconds() -> f32 {
+    IN_S * slow()
+}
+
+pub fn out_seconds() -> f32 {
+    OUT_S * slow()
+}
+
+/// A copy of the glass's layers in the shadow's window, which is bigger than the glass: a
+/// visual cannot draw outside its window, so the glass itself could not grow without being cut
+/// off at the window's edges. While the ghost moves, the glass shows nothing; at rest the ghost
+/// is hidden and the glass shows.
+struct Ghost {
+    /// The shadow's window's `outer`: the shadow and the copy, scaled and faded together.
+    outer: ContainerVisual,
+    /// The copy, inside the shadow's margins.
+    copy: ContainerVisual,
+    /// Blurs egui's picture.
+    blur: CompositionEffectBrush,
 }
 
 impl Glass {
@@ -266,23 +364,32 @@ impl Glass {
                 ring_mask,
                 images: Vec::new(),
                 content: None,
+                content_brush: None,
                 shadow,
+                ghost: None,
+                motion: MotionState::Rest,
+                hwnd,
                 scale: 0.0,
                 colors: (Color32::TRANSPARENT, Color32::TRANSPARENT),
             };
             glass.set_scale(gpu, scale)?;
-            glass.add_backdrop()?;
+            let root = glass.root.clone();
+            glass.add_sprite(&root, &glass.backdrop_brush()?)?;
             let tint: CompositionBrush = glass.tint.cast()?;
-            glass.add_layer(&tint, false)?;
+            glass.add_sprite(&root, &glass.masked(&tint, false)?)?;
             glass.set_content(swap_chain)?;
             let border: CompositionBrush = glass.border.cast()?;
-            glass.add_layer(&border, true)?;
+            glass.add_sprite(&root, &glass.masked(&border, true)?)?;
+            match glass.make_ghost() {
+                Ok(ghost) => glass.ghost = ghost,
+                Err(e) => crate::trace(&format!("glass: cannot animate appearing ({e})")),
+            }
             Ok(glass)
         }
     }
 
     /// The blurred backdrop, more saturated and cut by the rounded mask, through effects.
-    fn add_backdrop(&self) -> windows::core::Result<()> {
+    fn backdrop_brush(&self) -> windows::core::Result<CompositionBrush> {
         let c = &self.compositor;
         let backdrop: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("backdrop"))?.cast()?;
         let vivid: IGraphicsEffectSource = D2dEffect::saturate(backdrop, SATURATION)?.cast()?;
@@ -291,23 +398,62 @@ impl Glass {
         let brush = c.CreateEffectFactory(&effect)?.CreateBrush()?;
         brush.SetSourceParameter(&HSTRING::from("backdrop"), &c.CreateHostBackdropBrush()?)?;
         brush.SetSourceParameter(&HSTRING::from("mask"), &self.fill_mask)?;
-        let sprite = c.CreateSpriteVisual()?;
-        sprite.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-        sprite.SetBrush(&brush)?;
-        self.root.Children()?.InsertAtTop(&sprite)
+        brush.cast()
     }
 
-    /// A sprite as big as the window, showing `brush` through the rounded mask (or the ring).
-    fn add_layer(&self, brush: &CompositionBrush, ring: bool) -> windows::core::Result<windows::UI::Composition::SpriteVisual> {
-        let c = &self.compositor;
-        let masked = c.CreateMaskBrush()?;
+    /// `brush` through the rounded mask (or the ring).
+    fn masked(&self, brush: &CompositionBrush, ring: bool) -> windows::core::Result<CompositionBrush> {
+        let masked = self.compositor.CreateMaskBrush()?;
         masked.SetSource(brush)?;
         masked.SetMask(if ring { &self.ring_mask } else { &self.fill_mask })?;
-        let sprite = c.CreateSpriteVisual()?;
+        masked.cast()
+    }
+
+    /// A sprite as big as `parent`, on top of it, showing `brush`.
+    fn add_sprite(&self, parent: &ContainerVisual, brush: &CompositionBrush) -> windows::core::Result<SpriteVisual> {
+        let sprite = self.compositor.CreateSpriteVisual()?;
         sprite.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-        sprite.SetBrush(&masked)?;
-        self.root.Children()?.InsertAtTop(&sprite)?;
+        sprite.SetBrush(brush)?;
+        parent.Children()?.InsertAtTop(&sprite)?;
         Ok(sprite)
+    }
+
+    /// The ghost in the shadow's window, hidden; None without our own shadow.
+    fn make_ghost(&self) -> windows::core::Result<Option<Ghost>> {
+        let Some(shadow) = self.shadow.as_ref() else { return Ok(None) };
+        if !crate::win::use_host_backdrop(shadow.hwnd()) {
+            return Err(windows::core::Error::new(windows::core::HRESULT(0x80004001u32 as i32), "no host backdrop in the shadow's window"));
+        }
+        let c = &self.compositor;
+        let copy = c.CreateContainerVisual()?;
+        copy.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        copy.SetIsVisible(false)?;
+        self.add_sprite(&copy, &self.backdrop_brush()?)?;
+        let tint: CompositionBrush = self.tint.cast()?;
+        self.add_sprite(&copy, &self.masked(&tint, false)?)?;
+        // egui's picture, blurred, through the rounded mask.
+        let content: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("content"))?.cast()?;
+        let blurred: IGraphicsEffectSource = D2dEffect::blur(content)?.cast()?;
+        let mask = CompositionEffectSourceParameter::Create(&HSTRING::from("mask"))?.cast()?;
+        let effect = D2dEffect::keep_where(blurred, mask)?;
+        let animatable = windows_collections::IIterable::<HSTRING>::from(vec![HSTRING::from(BLUR_AMOUNT)]);
+        let blur = c.CreateEffectFactoryWithProperties(&effect, &animatable)?.CreateBrush()?;
+        blur.SetSourceParameter(&HSTRING::from("mask"), &self.fill_mask)?;
+        if let Some(brush) = &self.content_brush {
+            blur.SetSourceParameter(&HSTRING::from("content"), brush)?;
+        }
+        self.add_sprite(&copy, &blur.cast()?)?;
+        let border: CompositionBrush = self.border.cast()?;
+        self.add_sprite(&copy, &self.masked(&border, true)?)?;
+        shadow.outer.Children()?.InsertAtTop(&copy)?;
+        let ghost = Ghost { outer: shadow.outer.clone(), copy, blur };
+        ghost.fit(shadow.margins_px())?;
+        Ok(Some(ghost))
+    }
+
+    /// Whether the glass can play `Motion::In` and `Motion::Out`.
+    pub fn can_move(&self) -> bool {
+        self.ghost.is_some()
     }
 
     /// Show `swap_chain` as egui's layer (again, after the graphics device was recreated).
@@ -320,19 +466,88 @@ impl Glass {
         brush.SetStretch(CompositionStretch::None)?;
         brush.SetHorizontalAlignmentRatio(0.0)?;
         brush.SetVerticalAlignmentRatio(0.0)?;
-        let brush: CompositionBrush = brush.cast()?;
+        if let Some(ghost) = &self.ghost {
+            ghost.blur.SetSourceParameter(&HSTRING::from("content"), &brush)?;
+        }
+        self.content_brush = Some(brush.clone());
+        let masked = self.masked(&brush.cast()?, false)?;
         let sprite = match self.content.take() {
             Some(old) => {
-                let masked = c.CreateMaskBrush()?;
-                masked.SetSource(&brush)?;
-                masked.SetMask(&self.fill_mask)?;
                 old.SetBrush(&masked)?;
                 old
             }
-            None => self.add_layer(&brush, false)?,
+            None => self.add_sprite(&self.root.clone(), &masked)?,
         };
         self.content = Some(sprite);
         Ok(())
+    }
+
+    /// Start `motion`. In: the ghost comes in over IN_S, from where it is if it was going away,
+    /// else from the start; Out: it goes away over OUT_S, from where it is; Rest: the glass
+    /// shows at once. Without a ghost, In and Out are Rest.
+    pub fn play(&mut self, motion: Motion) -> windows::core::Result<()> {
+        crate::trace(&format!("glass: play {motion:?} from {:?}", self.motion));
+        let Some(ghost) = self.ghost.as_ref() else { return self.rest() };
+        let c = &self.compositor;
+        match motion {
+            Motion::Rest => return self.rest(),
+            Motion::In => {
+                if self.motion == MotionState::Rest {
+                    // Coming from hidden: start from the beginning.
+                    ghost.snap(GHOST_BLUR * self.scale, 0.0, GHOST_SCALE)?;
+                }
+                self.show_ghost(true)?;
+                self.centre_ghost()?;
+                let easing = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.1, Y: 0.9 }, Vector2 { X: 0.2, Y: 1.0 })?.cast()?;
+                ghost.animate(c, in_seconds(), &easing, 0.0, 1.0, 1.0)?;
+                self.motion = MotionState::In(Instant::now() + Duration::from_secs_f32(in_seconds()));
+            }
+            Motion::Out => {
+                self.show_ghost(true)?;
+                self.centre_ghost()?;
+                let easing = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.7, Y: 0.0 }, Vector2 { X: 1.0, Y: 0.5 })?.cast()?;
+                ghost.animate(c, out_seconds(), &easing, GHOST_BLUR * self.scale, 0.0, GHOST_SCALE)?;
+                self.motion = MotionState::Out;
+            }
+        }
+        Ok(())
+    }
+
+    /// Once the ghost has come in, show the glass itself again. Returns when to call again.
+    pub fn settle(&mut self) -> windows::core::Result<Option<Instant>> {
+        match self.motion {
+            MotionState::In(until) if Instant::now() >= until => self.rest().map(|()| None),
+            MotionState::In(until) => Ok(Some(until)),
+            _ => Ok(None),
+        }
+    }
+
+    /// The glass as it is, the ghost hidden (in one commit, so nothing flickers).
+    fn rest(&mut self) -> windows::core::Result<()> {
+        if let Some(ghost) = &self.ghost {
+            ghost.snap(0.0, 1.0, 1.0)?;
+        }
+        self.show_ghost(false)?;
+        self.motion = MotionState::Rest;
+        Ok(())
+    }
+
+    /// The ghost instead of the glass, or the other way.
+    fn show_ghost(&self, ghost: bool) -> windows::core::Result<()> {
+        if let Some(g) = &self.ghost {
+            g.copy.SetIsVisible(ghost)?;
+        }
+        self.root.SetOpacity(if ghost { 0.0 } else { 1.0 })
+    }
+
+    /// Scale the ghost around the glass's middle, as big as the window is now.
+    fn centre_ghost(&self) -> windows::core::Result<()> {
+        let (Some(ghost), Some(shadow)) = (&self.ghost, &self.shadow) else { return Ok(()) };
+        let mut r = windows::Win32::Foundation::RECT::default();
+        unsafe { windows::Win32::UI::WindowsAndMessaging::GetClientRect(windows::Win32::Foundation::HWND(self.hwnd as *mut _), &mut r)? };
+        let [left, top, ..] = shadow.margins_px();
+        let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+        ghost.outer.SetCenterPoint(Vector3 { X: left + w / 2.0, Y: top + h / 2.0, Z: 0.0 })
     }
 
     /// After the graphics device was recreated: the masks and egui's layer again.
@@ -365,6 +580,9 @@ impl Glass {
         self.images = images;
         if let Some(shadow) = self.shadow.as_mut() {
             shadow.set_scale(gpu, &self.compositor, scale)?;
+            if let Some(ghost) = &self.ghost {
+                ghost.fit(shadow.margins_px())?;
+            }
         }
         self.scale = scale;
         Ok(())
@@ -379,6 +597,46 @@ impl Glass {
         self.border.SetColor(color(border))?;
         self.colors = (tint, border);
         Ok(())
+    }
+}
+
+impl Ghost {
+    /// Lay the copy over the glass: the shadow's window reaches `margins` (left, top, right,
+    /// bottom, in pixels) beyond it.
+    fn fit(&self, [left, top, right, bottom]: [f32; 4]) -> windows::core::Result<()> {
+        self.copy.SetOffset(Vector3 { X: left, Y: top, Z: 0.0 })?;
+        self.copy.SetSize(Vector2 { X: -(left + right), Y: -(top + bottom) })
+    }
+
+    /// Put the ghost at `blur` pixels, `opacity` and `scale` at once.
+    fn snap(&self, blur: f32, opacity: f32, scale: f32) -> windows::core::Result<()> {
+        let (opacity_name, scale_name, blur_name) = (HSTRING::from("Opacity"), HSTRING::from("Scale"), HSTRING::from(BLUR_AMOUNT));
+        self.outer.StopAnimation(&opacity_name)?;
+        self.outer.StopAnimation(&scale_name)?;
+        self.blur.StopAnimation(&blur_name)?;
+        self.outer.SetOpacity(opacity)?;
+        self.outer.SetScale(Vector3 { X: scale, Y: scale, Z: 1.0 })?;
+        self.blur.Properties()?.InsertScalar(&blur_name, blur)
+    }
+
+    /// Move the ghost from where it is to `blur` pixels, `opacity` and `scale` over `seconds`.
+    fn animate(&self, c: &Compositor, seconds: f32, easing: &CompositionEasingFunction, blur: f32, opacity: f32, scale: f32) -> windows::core::Result<()> {
+        let duration = windows::Foundation::TimeSpan { Duration: (seconds * 10_000_000.0) as i64 };
+        let from = HSTRING::from("this.StartingValue");
+        let scalar = |to: f32| -> windows::core::Result<windows::UI::Composition::ScalarKeyFrameAnimation> {
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            a.InsertExpressionKeyFrame(0.0, &from)?;
+            a.InsertKeyFrameWithEasingFunction(1.0, to, easing)?;
+            a.SetDuration(duration)?;
+            Ok(a)
+        };
+        let grow = c.CreateVector3KeyFrameAnimation()?;
+        grow.InsertExpressionKeyFrame(0.0, &from)?;
+        grow.InsertKeyFrameWithEasingFunction(1.0, Vector3 { X: scale, Y: scale, Z: 1.0 }, easing)?;
+        grow.SetDuration(duration)?;
+        self.outer.StartAnimation(&HSTRING::from("Scale"), &grow)?;
+        self.outer.StartAnimation(&HSTRING::from("Opacity"), &scalar(opacity)?)?;
+        self.blur.StartAnimation(&HSTRING::from(BLUR_AMOUNT), &scalar(blur)?)
     }
 }
 

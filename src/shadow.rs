@@ -10,7 +10,7 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{CompositionNineGridBrush, CompositionStretch, Compositor};
+use windows::UI::Composition::{CompositionNineGridBrush, CompositionStretch, Compositor, ContainerVisual};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain1;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -137,6 +137,9 @@ struct Link {
 pub struct Shadow {
     link: &'static Link,
     _target: DesktopWindowTarget,
+    /// Everything in the shadow's window: the shadow, and while the launcher appears or goes
+    /// away, a copy of the glass over it (`glass::Ghost`). Scales and fades as one.
+    pub(crate) outer: ContainerVisual,
     grid: CompositionNineGridBrush,
     // The picture behind the nine-grid, kept alive.
     image: Option<IDXGISwapChain1>,
@@ -157,13 +160,16 @@ impl Shadow {
                 let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)?;
                 let grid = compositor.CreateNineGridBrush()?;
                 grid.SetIsCenterHollow(true)?;
+                let outer = compositor.CreateContainerVisual()?;
+                outer.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
                 let sprite = compositor.CreateSpriteVisual()?;
                 sprite.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
                 sprite.SetBrush(&grid)?;
-                target.SetRoot(&sprite)?;
-                Ok((target, grid))
+                outer.Children()?.InsertAtTop(&sprite)?;
+                target.SetRoot(&outer)?;
+                Ok((target, grid, outer))
             })();
-            let (target, grid) = match built {
+            let (target, grid, outer) = match built {
                 Ok(parts) => parts,
                 Err(e) => {
                     let _ = DestroyWindow(hwnd);
@@ -176,8 +182,18 @@ impl Shadow {
                 return Err(windows::core::Error::from_win32());
             }
             crate::win::drop_dwm_shadow(owner);
-            Ok(Shadow { link, _target: target, grid, image: None })
+            Ok(Shadow { link, _target: target, outer, grid, image: None })
         }
+    }
+
+    /// The shadow's window.
+    pub(crate) fn hwnd(&self) -> isize {
+        self.link.shadow
+    }
+
+    /// How far the shadow's window reaches beyond the glass's: left, top, right, bottom, in pixels.
+    pub(crate) fn margins_px(&self) -> [f32; 4] {
+        [0, 1, 2, 3].map(|i| self.link.margins[i].load(Ordering::Relaxed) as f32)
     }
 
     /// Redraw the shadow for the window's scale (pixels per point).

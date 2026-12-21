@@ -19,6 +19,9 @@ bytemuck = "1"
 windows-numerics = "0.2"
 # For `#[implement]` (the glass's mask effect), at the version `windows` uses.
 windows-core = "0.61"
+# The list of animatable effect properties (the launcher's blur as it appears), at the version
+# `windows` uses.
+windows-collections = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"

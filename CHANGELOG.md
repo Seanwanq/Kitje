@@ -59,6 +59,8 @@ release and fails if the tagged version has no section here.
   a darker one, and text on it is black or white, whichever reads better.
 - The launcher's and the welcome wizard's glass is clear instead of frosted: a lighter tint,
   no grain, and the colours behind it more vivid.
+- On Windows 11 the launcher opens by shrinking into place out of a blur and closes by growing
+  away into one, instead of fading in and vanishing.
 
 ### Fixed
 

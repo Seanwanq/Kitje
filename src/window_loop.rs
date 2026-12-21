@@ -32,6 +32,11 @@ pub trait GlassApp {
     fn frame(&mut self, ui: &mut egui::Ui);
     /// The glass's tint and border for the current theme.
     fn glass_colors(&self) -> (Color32, Color32);
+    /// How the glass should start moving after this frame, if at all (the launcher's
+    /// appearing and going away, #60).
+    fn take_motion(&mut self) -> Option<crate::glass::Motion> {
+        None
+    }
 }
 
 /// How the window appears.
@@ -168,10 +173,16 @@ impl<A: GlassApp> Runner<A> {
 
         let output = self.ctx.run_ui(raw_input, |ui| app.frame(ui));
         let mut problems = Vec::new();
+        let motion = app.take_motion();
+        let mut settle_at = None;
         if let Some(glass) = self.glass.as_mut() {
             let scaled = glass.set_scale(&self.graphics.gpu, window.scale_factor() as f32);
             if let Err(e) = scaled.and_then(|()| glass.set_colors(app.glass_colors())) {
                 problems.push(format!("glass: {e}"));
+            }
+            match motion.map_or(Ok(()), |m| glass.play(m)).and_then(|()| glass.settle()) {
+                Ok(at) => settle_at = at,
+                Err(e) => problems.push(format!("glass motion: {e}")),
             }
         }
         state.handle_platform_output(&window, output.platform_output);
@@ -197,6 +208,10 @@ impl<A: GlassApp> Runner<A> {
             close = viewport.commands.iter().any(|c| matches!(c, ViewportCommand::Close));
             egui_winit::process_viewport_commands(&self.ctx, &mut self.info, viewport.commands.iter().cloned(), &window, &mut self.actions);
             self.actions.clear();
+        }
+        // Paint again when the glass has come in, to show it instead of its ghost.
+        if let Some(at) = settle_at {
+            self.next_paint = Some(self.next_paint.map_or(at, |next| next.min(at)));
         }
         self.frames += 1;
         if self.frames == 1 && self.show == Show::CentredAfterFirstFrame {
@@ -276,6 +291,7 @@ impl<A: GlassApp> ApplicationHandler<Wake> for Runner<A> {
                 .and_then(|surface| Glass::new(gpu, hwnd, surface.swap_chain(), scale).map(|glass| (surface, glass)));
             match glass {
                 Ok((surface, glass)) => {
+                    win::set_motion(glass.can_move());
                     self.surface = Some(surface);
                     self.glass = Some(glass);
                     win::set_glass(true);
