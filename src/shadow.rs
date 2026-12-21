@@ -17,7 +17,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, HTTRANSPARENT, IsIconic, IsWindowVisible, LWA_ALPHA, RegisterClassW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, HTTRANSPARENT, IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA, RegisterClassW,
     SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, WM_DESTROY, WM_NCHITTEST,
     WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
     WS_EX_TRANSPARENT, WS_POPUP,
@@ -237,11 +237,12 @@ unsafe extern "system" fn follow(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
     result
 }
 
-/// Put the shadow around and just below the glass window, or hide it with the window.
+/// Put the shadow around and just below the glass window, or hide it with the window (and
+/// while it is maximized: then it has no edges to cast one).
 unsafe fn place(link: &Link) {
     let (owner, shadow) = (HWND(link.owner as *mut _), HWND(link.shadow as *mut _));
     unsafe {
-        if !IsWindowVisible(owner).as_bool() || IsIconic(owner).as_bool() {
+        if !IsWindowVisible(owner).as_bool() || IsIconic(owner).as_bool() || IsZoomed(owner).as_bool() {
             let _ = ShowWindow(shadow, SW_HIDE);
             return;
         }

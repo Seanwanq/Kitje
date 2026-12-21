@@ -7,6 +7,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Key, Layout, Margin, RichText, Sense, Stroke, Ui, pos2, vec2,
 };
 
+use crate::chrome::{self, Chrome, ChromeColors};
 use crate::config::{self, Config, Engine};
 use crate::i18n::{Lang, t, tf};
 use crate::item::glyph;
@@ -59,12 +60,28 @@ pub(crate) struct Colors {
     /// Text and glyphs on the accent (`style::on_accent`).
     pub on_accent: Color32,
     pub nav_sel: Color32,
+    /// On composition glass (#59): its tint and border, as the launcher's.
+    pub glass: Color32,
+    pub rim: Color32,
 }
 
 impl Colors {
+    /// On the glass (`win::glass`), the sidebar is the glass itself and its selection a light
+    /// wash over it; elsewhere both are solid.
     pub fn new(dark: bool) -> Self {
+        let c = Self::solid(dark);
+        if !win::glass() {
+            return c;
+        }
+        let nav_sel = if dark { Color32::from_white_alpha(20) } else { Color32::from_black_alpha(14) };
+        Self { side: Color32::TRANSPARENT, nav_sel, ..c }
+    }
+
+    fn solid(dark: bool) -> Self {
         let accent = style::accent(dark);
         let on_accent = style::on_accent(accent);
+        let launcher = crate::app::Palette::new(dark, true);
+        let (glass, rim) = (launcher.glass, launcher.rim);
         if dark {
             Self {
                 bg: Color32::from_rgb(32, 32, 35),
@@ -76,6 +93,8 @@ impl Colors {
                 accent,
                 on_accent,
                 nav_sel: Color32::from_rgb(50, 50, 55),
+                glass,
+                rim,
             }
         } else {
             Self {
@@ -88,6 +107,8 @@ impl Colors {
                 accent,
                 on_accent,
                 nav_sel: Color32::from_rgb(222, 222, 228),
+                glass,
+                rim,
             }
         }
     }
@@ -107,16 +128,28 @@ pub struct Settings {
     autostart: bool,
     exclude_text: String,
     status: Option<(String, Instant)>,
+    /// kitje's own title bar, on the glass (#59); the system's otherwise.
+    chrome: Option<Chrome>,
 }
 
 impl Settings {
-    /// `row` names a row to open at: "hotkey" opens the hotkey, ready for a new one.
-    pub fn new(cc: &eframe::CreationContext<'_>, row: Option<&str>) -> Self {
-        style::install_fonts(&cc.egui_ctx);
-        style::follow_system(&cc.egui_ctx);
+    fn from_eframe(cc: &eframe::CreationContext<'_>, row: Option<&str>) -> Self {
+        Self::new(&cc.egui_ctx, None, row)
+    }
+
+    /// `row` names a row to open at: "hotkey" opens the hotkey, ready for a new one. `hwnd`:
+    /// the window, when kitje's own loop made it without a title bar.
+    fn new(ctx: &egui::Context, hwnd: Option<isize>, row: Option<&str>) -> Self {
+        style::install_fonts(ctx);
+        style::follow_system(ctx);
         let theme_seen = style::theme_generation();
         let cfg = config::reload();
         let dark = style::is_dark(&cfg);
+        let chrome = hwnd.map(|hwnd| {
+            win::init(hwnd, ctx.clone());
+            win::style_window(dark);
+            Chrome::install(hwnd, ctx, true, true)
+        });
         let s = Self {
             exclude_text: cfg.exclude.join("\n"),
             saved: cfg.clone(),
@@ -130,8 +163,9 @@ impl Settings {
             hotkey_error: None,
             autostart: win::autostart_enabled(),
             status: None,
+            chrome,
         };
-        s.apply_style(&cc.egui_ctx);
+        s.apply_style(ctx);
         s
     }
 
@@ -213,6 +247,9 @@ impl Settings {
     fn refresh_theme(&mut self, ctx: &egui::Context, always: bool) {
         let dark = style::is_dark(&self.cfg);
         if dark != self.dark || always {
+            if dark != self.dark && self.chrome.is_some() {
+                win::style_window(dark);
+            }
             self.dark = dark;
             self.colors = Colors::new(dark);
             self.apply_style(ctx);
@@ -221,7 +258,8 @@ impl Settings {
 
     fn sidebar(&mut self, ui: &mut Ui) {
         let c = &self.colors;
-        ui.add_space(18.0);
+        // On the glass the logo is the title bar's title, centred in it.
+        ui.add_space(if self.chrome.is_some() { (chrome::TITLE_H - 28.0) / 2.0 } else { 18.0 });
         ui.horizontal(|ui| {
             ui.add_space(14.0);
             let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
@@ -645,7 +683,25 @@ impl Settings {
 
 impl eframe::App for Settings {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+}
+
+impl crate::window_loop::GlassApp for Settings {
+    fn frame(&mut self, ui: &mut Ui) {
+        Settings::frame(self, ui);
+    }
+
+    fn glass_colors(&self) -> (Color32, Color32) {
+        (self.colors.glass, self.colors.rim)
+    }
+}
+
+impl Settings {
+    /// One frame, from either event loop (`window_loop`, or eframe's).
+    fn frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        let full = ui.max_rect();
         if style::theme_changed(&mut self.theme_seen) {
             self.refresh_theme(&ctx, true);
         }
@@ -655,11 +711,19 @@ impl eframe::App for Settings {
             .resizable(false)
             .frame(egui::Frame::new().fill(c.side))
             .show(ui, |ui| self.sidebar(ui));
+        // On the glass the content sits on a solid sheet beside the see-through sidebar, below
+        // the title bar's buttons.
+        let top = if self.chrome.is_some() { chrome::TITLE_H as i8 } else { 0 };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(c.bg).inner_margin(Margin { left: 28, right: 12, top: 0, bottom: 0 }))
+            .frame(egui::Frame::new().fill(c.bg).inner_margin(Margin { left: 28, right: 12, top, bottom: 0 }))
             .show(ui, |ui| {
                 self.content(ui);
             });
+        if let Some(chrome) = &self.chrome {
+            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("kitje-title-bar"));
+            let colors = ChromeColors { text: c.text, dark: self.dark };
+            ui.scope_builder(egui::UiBuilder::new().max_rect(full).layer_id(layer), |ui| chrome.title_bar(ui, &colors));
+        }
 
         // Save status, bottom right.
         if let Some((msg, at)) = &self.status {
@@ -855,17 +919,28 @@ pub fn run(row: Option<String>) {
         win::focus_window_titled(&title());
         return;
     }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(title())
-            .with_app_id("kitje-settings")
-            .with_inner_size([860.0, 620.0])
-            .with_min_inner_size([680.0, 460.0]),
-        renderer: eframe::Renderer::Glow,
-        centered: true,
-        ..Default::default()
-    };
-    let _ = eframe::run_native("kitje-settings", options, Box::new(move |cc| Ok(Box::new(Settings::new(cc, row.as_deref())))));
+    let viewport = egui::ViewportBuilder::default()
+        .with_title(title())
+        .with_app_id("kitje-settings")
+        .with_inner_size([860.0, 620.0])
+        .with_min_inner_size([680.0, 460.0]);
+    // On the launcher's glass with kitje's own title bar (#59); eframe and the system's title
+    // bar where that cannot start.
+    if crate::window_loop::wanted() {
+        use crate::window_loop::{self, Error, Show};
+        let glass = viewport.clone().with_decorations(false).with_transparent(true);
+        let row = row.clone();
+        match window_loop::run("settings window", glass, Show::CentredAfterFirstFrame, move |ctx, hwnd| Settings::new(ctx, Some(hwnd), row.as_deref())) {
+            Ok(()) => return,
+            Err(Error::Fatal(e)) => {
+                crate::trace(&format!("settings window: {e}"));
+                return;
+            }
+            Err(Error::Unavailable(e)) => crate::trace(&format!("Direct3D composition unavailable ({e}); using OpenGL")),
+        }
+    }
+    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, centered: true, ..Default::default() };
+    let _ = eframe::run_native("kitje-settings", options, Box::new(move |cc| Ok(Box::new(Settings::from_eframe(cc, row.as_deref())))));
 }
 
 #[cfg(test)]

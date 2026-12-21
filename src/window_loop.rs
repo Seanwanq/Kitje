@@ -177,7 +177,8 @@ impl<A: GlassApp> Runner<A> {
         let mut settle_at = None;
         if let Some(glass) = self.glass.as_mut() {
             let scaled = glass.set_scale(&self.graphics.gpu, window.scale_factor() as f32);
-            if let Err(e) = scaled.and_then(|()| glass.set_colors(app.glass_colors())) {
+            let shaped = scaled.and_then(|()| glass.set_maximized(&self.graphics.gpu, window.is_maximized()));
+            if let Err(e) = shaped.and_then(|()| glass.set_colors(app.glass_colors())) {
                 problems.push(format!("glass: {e}"));
             }
             match motion.map_or(Ok(()), |m| glass.play(m)).and_then(|()| glass.settle()) {
@@ -334,7 +335,12 @@ impl<A: GlassApp> ApplicationHandler<Wake> for Runner<A> {
                 self.paint(event_loop);
                 return;
             }
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.repaint_now(),
+            // Also while the user drags an edge: Windows' sizing loop delivers redraws, not
+            // `about_to_wait`.
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.repaint_now();
+                window.request_redraw();
+            }
             WindowEvent::Focused(_) => self.repaint_now(),
             _ => {}
         }

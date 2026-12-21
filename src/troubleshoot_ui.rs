@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Align, Color32, Layout, Margin, RichText, Ui};
 
+use crate::chrome::{self, Chrome, ChromeColors};
 use crate::i18n::t;
 use crate::install::{self, Stage};
 use crate::item::glyph;
@@ -48,21 +49,35 @@ struct Troubleshooter {
     busy: bool,
     jobs: Sender<Action>,
     results: Receiver<Msg>,
+    dark: bool,
+    /// kitje's own title bar, from kitje's own loop (#59); the system's otherwise.
+    chrome: Option<Chrome>,
 }
 
 impl Troubleshooter {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        style::install_fonts(&cc.egui_ctx);
-        style::follow_system(&cc.egui_ctx);
+    fn from_eframe(cc: &eframe::CreationContext<'_>) -> Self {
+        Self::new(&cc.egui_ctx, None)
+    }
+
+    /// `hwnd`: the window, when kitje's own loop made it without a title bar.
+    fn new(ctx: &egui::Context, hwnd: Option<isize>) -> Self {
+        style::install_fonts(ctx);
+        style::follow_system(ctx);
         let theme_seen = style::theme_generation();
         let dark = style::is_dark(&config::get());
+        let chrome = hwnd.map(|hwnd| {
+            win::init(hwnd, ctx.clone());
+            win::style_window(dark);
+            Chrome::install(hwnd, ctx, false, true)
+        });
         let colors = Colors::new(dark);
-        apply_style(&cc.egui_ctx, dark, &colors);
+        apply_style(ctx, dark, &colors);
         // One worker owns the SDK: it looks again every second, and runs what is clicked.
         let (jobs, job_rx) = channel::<Action>();
         let (tx, results) = channel();
-        let ctx = cc.egui_ctx.clone();
+        let worker_ctx = ctx.clone();
         std::thread::spawn(move || {
+            let ctx = worker_ctx;
             let send = |m: Msg| {
                 let ok = tx.send(m).is_ok();
                 ctx.request_repaint();
@@ -86,7 +101,7 @@ impl Troubleshooter {
                 }
             }
         });
-        Self { colors, theme_seen, facts: None, lines: Vec::new(), winget: false, stage: None, busy: false, jobs, results }
+        Self { colors, theme_seen, facts: None, lines: Vec::new(), winget: false, stage: None, busy: false, jobs, results, dark, chrome }
     }
 
     /// The buttons for a check's fix. Getting Everything means installing it when winget is
@@ -130,8 +145,33 @@ fn label(action: Action) -> String {
 
 impl eframe::App for Troubleshooter {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+}
+
+impl crate::window_loop::GlassApp for Troubleshooter {
+    fn frame(&mut self, ui: &mut Ui) {
+        Troubleshooter::frame(self, ui);
+    }
+
+    /// Denser than the launcher's: here the glass is behind paragraphs of dim text, which over
+    /// a white window would sink into its grey.
+    fn glass_colors(&self) -> (Color32, Color32) {
+        let [r, g, b, _] = self.colors.glass.to_srgba_unmultiplied();
+        (Color32::from_rgba_unmultiplied(r, g, b, 217), self.colors.rim)
+    }
+}
+
+impl Troubleshooter {
+    /// One frame, from either event loop (`window_loop`, or eframe's).
+    fn frame(&mut self, ui: &mut Ui) {
+        let full = ui.max_rect();
         if style::theme_changed(&mut self.theme_seen) {
             let dark = style::is_dark(&config::get());
+            if dark != self.dark && self.chrome.is_some() {
+                win::style_window(dark);
+            }
+            self.dark = dark;
             self.colors = Colors::new(dark);
             apply_style(ui.ctx(), dark, &self.colors);
         }
@@ -153,8 +193,14 @@ impl eframe::App for Troubleshooter {
         }
         let c = &self.colors;
         let mut clicked = None;
+        // On the glass the whole window is see-through, under its own title bar.
+        let (fill, top) = match &self.chrome {
+            Some(_) if win::glass() => (Color32::TRANSPARENT, chrome::TITLE_H as i8),
+            Some(_) => (c.bg, chrome::TITLE_H as i8),
+            None => (c.bg, 20),
+        };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(c.bg).inner_margin(Margin::symmetric(24, 20)))
+            .frame(egui::Frame::new().fill(fill).inner_margin(Margin { left: 24, right: 24, top, bottom: 20 }))
             .show(ui, |ui| {
                 ui.label(RichText::new(title()).size(24.0).strong().color(c.text));
                 ui.label(RichText::new(t("troubleshoot.intro")).color(c.dim));
@@ -186,6 +232,11 @@ impl eframe::App for Troubleshooter {
                 self.stage = Some(Stage::Preparing);
             }
             let _ = self.jobs.send(action);
+        }
+        if let Some(chrome) = &self.chrome {
+            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("kitje-title-bar"));
+            let colors = ChromeColors { text: self.colors.text, dark: self.dark };
+            ui.scope_builder(egui::UiBuilder::new().max_rect(full).layer_id(layer), |ui| chrome.title_bar(ui, &colors));
         }
     }
 }
@@ -258,15 +309,25 @@ pub fn run_window() {
         win::focus_window_titled(&title());
         return;
     }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(title())
-            .with_app_id("kitje-everything")
-            .with_inner_size([600.0, 460.0])
-            .with_min_inner_size([500.0, 420.0]),
-        renderer: eframe::Renderer::Glow,
-        centered: true,
-        ..Default::default()
-    };
-    let _ = eframe::run_native("kitje-everything", options, Box::new(|cc| Ok(Box::new(Troubleshooter::new(cc)))));
+    let viewport = egui::ViewportBuilder::default()
+        .with_title(title())
+        .with_app_id("kitje-everything")
+        .with_inner_size([600.0, 460.0])
+        .with_min_inner_size([500.0, 420.0]);
+    // On the launcher's glass with kitje's own title bar (#59); eframe and the system's title
+    // bar where that cannot start.
+    if crate::window_loop::wanted() {
+        use crate::window_loop::{self, Error, Show};
+        let glass = viewport.clone().with_decorations(false).with_transparent(true).with_maximize_button(false);
+        match window_loop::run("everything window", glass, Show::CentredAfterFirstFrame, |ctx, hwnd| Troubleshooter::new(ctx, Some(hwnd))) {
+            Ok(()) => return,
+            Err(Error::Fatal(e)) => {
+                crate::trace(&format!("everything window: {e}"));
+                return;
+            }
+            Err(Error::Unavailable(e)) => crate::trace(&format!("Direct3D composition unavailable ({e}); using OpenGL")),
+        }
+    }
+    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, centered: true, ..Default::default() };
+    let _ = eframe::run_native("kitje-everything", options, Box::new(|cc| Ok(Box::new(Troubleshooter::from_eframe(cc)))));
 }

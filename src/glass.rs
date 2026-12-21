@@ -263,6 +263,8 @@ pub struct Glass {
     ghost: Option<Ghost>,
     motion: MotionState,
     hwnd: isize,
+    /// Square corners and no border: the window is maximized.
+    square: bool,
     scale: f32,
     colors: (Color32, Color32),
 }
@@ -369,6 +371,7 @@ impl Glass {
                 ghost: None,
                 motion: MotionState::Rest,
                 hwnd,
+                square: false,
                 scale: 0.0,
                 colors: (Color32::TRANSPARENT, Color32::TRANSPARENT),
             };
@@ -558,12 +561,36 @@ impl Glass {
         self.set_content(swap_chain)
     }
 
+    /// Square corners and no border while the window is maximized (#59).
+    pub fn set_maximized(&mut self, gpu: &Gpu, maximized: bool) -> windows::core::Result<()> {
+        if maximized == self.square {
+            return Ok(());
+        }
+        self.square = maximized;
+        self.draw_masks(gpu)?;
+        self.border.SetColor(color(if maximized { Color32::TRANSPARENT } else { self.colors.1 }))
+    }
+
     /// Redraw the masks for the window's scale (pixels per point).
     pub fn set_scale(&mut self, gpu: &Gpu, scale: f32) -> windows::core::Result<()> {
         if (scale - self.scale).abs() < 0.01 {
             return Ok(());
         }
-        let radius = RADIUS * scale;
+        self.scale = scale;
+        self.draw_masks(gpu)?;
+        if let Some(shadow) = self.shadow.as_mut() {
+            shadow.set_scale(gpu, &self.compositor, scale)?;
+            if let Some(ghost) = &self.ghost {
+                ghost.fit(shadow.margins_px())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The rounded (or, maximized, square) mask and ring at the current scale.
+    fn draw_masks(&mut self, gpu: &Gpu) -> windows::core::Result<()> {
+        let scale = self.scale;
+        let radius = if self.square { 0.0 } else { RADIUS * scale };
         // A hairline one point wide, as DWM draws its border.
         let fill = mask_image(radius, None);
         let ring = mask_image(radius, Some(scale.max(1.0).round()));
@@ -578,13 +605,6 @@ impl Glass {
             images.push(swap_chain);
         }
         self.images = images;
-        if let Some(shadow) = self.shadow.as_mut() {
-            shadow.set_scale(gpu, &self.compositor, scale)?;
-            if let Some(ghost) = &self.ghost {
-                ghost.fit(shadow.margins_px())?;
-            }
-        }
-        self.scale = scale;
         Ok(())
     }
 
@@ -594,7 +614,7 @@ impl Glass {
             return Ok(());
         }
         self.tint.SetColor(color(tint))?;
-        self.border.SetColor(color(border))?;
+        self.border.SetColor(color(if self.square { Color32::TRANSPARENT } else { border }))?;
         self.colors = (tint, border);
         Ok(())
     }
