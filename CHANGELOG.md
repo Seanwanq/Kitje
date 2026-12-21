@@ -28,6 +28,8 @@ release and fails if the tagged version has no section here.
 - kitje can run without Everything (Settings → Files), and notifies once when Everything stops
   working.
 - Version, product name and icon in the exe's file properties.
+- The search field shows, in grey after what you typed, the name of the selected result
+  (the rest of it when it starts with what you typed); `→` takes it.
 
 ### Changed
 

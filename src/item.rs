@@ -130,6 +130,11 @@ impl Item {
         }
     }
 
+    /// An answer (calculator, currency): the title is the result, shown big.
+    pub fn is_answer(&self) -> bool {
+        matches!(self.icon, Icon::Glyph(glyph::CALC | glyph::MONEY, _)) && matches!(self.action, Action::Copy(_))
+    }
+
     /// Stable identity for animations and keeping the selection.
     pub fn key(&self) -> String {
         if self.path.is_empty() { format!("{}\u{1}{:?}", self.title, self.action) } else { self.path.clone() }

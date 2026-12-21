@@ -19,7 +19,7 @@ use crate::motion::Spring;
 use crate::online::{self, DictEntry};
 use crate::plugins::{self, Local};
 use crate::style::{self, ease_out, icon_font};
-use crate::{calc, currency, tray, win, winlist};
+use crate::{calc, completion, currency, tray, win, winlist};
 
 const BAR_H: f32 = 60.0;
 const ROW_H: f32 = 46.0;
@@ -160,6 +160,8 @@ pub struct Kitje {
     queued: Vec<ListKey>,
     /// Key of a command waiting for its confirming second Enter.
     confirm: Option<String>,
+    /// The search field showed a completion last frame, so → takes it.
+    completion_shown: bool,
 
     search_tx: Sender<Request>,
     search_rx: Receiver<Response>,
@@ -248,6 +250,7 @@ impl Kitje {
             batch_until: None,
             queued: Vec::new(),
             confirm: None,
+            completion_shown: false,
             search_tx,
             search_rx,
             online_tx,
@@ -286,6 +289,7 @@ impl Kitje {
         self.composition.reset();
         self.selected = 0;
         self.confirm = None;
+        self.completion_shown = false;
         self.shown_at = Instant::now();
         let (demo, query) = win::take_show_extras();
         self.demo = demo.then(Instant::now);
@@ -302,16 +306,29 @@ impl Kitje {
             self.rebuild();
         }
         // Like Spotlight: keep the last search, selected, so typing replaces it.
+        self.set_search_cursor(ctx, 0);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique(SEARCH_ID)));
+    }
+
+    /// Select the search text from char `from` to its end (from its end: a plain cursor there).
+    fn set_search_cursor(&self, ctx: &egui::Context, from: usize) {
         let id = egui::Id::unique(SEARCH_ID);
         if let Some(mut state) = TextEdit::load_state(ctx, id) {
             let len = self.query.chars().count();
             state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(from.min(len)),
                 egui::text::CCursor::new(len),
             )));
             TextEdit::store_state(ctx, id, state);
         }
-        ctx.memory_mut(|m| m.request_focus(id));
+    }
+
+    /// → on a shown completion: the selected item's name becomes the search.
+    fn accept_completion(&mut self, ctx: &egui::Context) {
+        let Some(item) = self.items.get(self.selected) else { return };
+        self.query = item.title.clone();
+        self.completion_shown = false;
+        self.set_search_cursor(ctx, usize::MAX);
     }
 
     fn on_query_changed(&mut self) {
@@ -714,6 +731,10 @@ impl Kitje {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
+        // With nothing to complete, → moves the text cursor as usual.
+        if self.completion_shown && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
+            self.accept_completion(ctx);
+        }
         let (down, up, enter_admin, enter_ctrl, enter, esc, copy) = ctx.input_mut(|i| {
             let down = i.consume_key(Modifiers::NONE, Key::ArrowDown) || i.consume_key(Modifiers::NONE, Key::Tab);
             let up = i.consume_key(Modifiers::NONE, Key::ArrowUp) || i.consume_key(Modifiers::SHIFT, Key::Tab);
@@ -831,9 +852,32 @@ impl Kitje {
             .align(Align2::LEFT_CENTER)
             .desired_width(field.width())
             .min_size(field.size());
-        let resp = ui.put(field, edit);
+        let out = ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| edit.show(ui)).inner;
+        let resp = &out.response;
         if !resp.has_focus() && !ctx.memory(|m| m.focused().is_some()) {
             resp.request_focus();
+        }
+
+        // The completion: grey text after the typed text, for the selected item. Only with a
+        // plain cursor at the end, and only for results of exactly this query (not while
+        // collecting the next query's results, nor in the frame a key changed the text).
+        let end = egui::text::CharIndex(self.query.chars().count());
+        let at_end = out.cursor_range.is_some_and(|r| r.primary.index == end && r.secondary.index == end);
+        let current = self.query == self.sent_query && self.batch_until.is_none();
+        let ghost = (resp.has_focus() && at_end && current && !self.composition.is_composing())
+            .then(|| self.items.get(self.selected))
+            .flatten()
+            .and_then(|item| completion::ghost(&self.query, &item.title, item.is_answer()));
+        self.completion_shown = false;
+        if let Some(ghost) = ghost {
+            let x = out.galley_pos.x + out.galley.size().x;
+            let max_w = field.right() - x;
+            if max_w >= 24.0 {
+                let font = FontId::proportional(22.0);
+                let galley = one_line(&painter, &ghost, font, p.dim, max_w);
+                painter.with_clip_rect(field).galley(pos2(x, out.galley_pos.y), galley, p.dim);
+                self.completion_shown = true;
+            }
         }
 
         if self.rows.is_empty() {
@@ -1012,7 +1056,7 @@ impl Kitje {
                     };
                     let sub_color = if confirming && !selected { p.danger } else { sub_c };
                     // Answers (calculator, currency) are shown big, like Spotlight does.
-                    let answer = matches!(item.icon, Icon::Glyph(glyph::CALC | glyph::MONEY, _)) && matches!(item.action, Action::Copy(_));
+                    let answer = item.is_answer();
                     let title_size = if answer { 18.0 } else { 14.5 };
                     let title = one_line(rp, &item.title, FontId::proportional(title_size), title_c, max_w);
                     if subtitle.is_empty() {

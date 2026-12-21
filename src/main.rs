@@ -6,6 +6,7 @@ mod apps;
 mod autostart;
 mod calc;
 mod catalog;
+mod completion;
 mod config;
 mod currency;
 mod everything;

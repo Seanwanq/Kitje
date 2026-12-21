@@ -47,6 +47,7 @@ Prefixes, engines and which plugins are on are all set in the settings window.
 | Key | Action |
 | --- | --- |
 | `↑` `↓` / `Tab` | Move the selection |
+| `→` at the end of the text | Take the grey completion: the selected result's name |
 | `Enter` | Open / run / copy |
 | `Ctrl+Enter` | Show in Explorer |
 | `Ctrl+Shift+Enter` | Run as administrator |
