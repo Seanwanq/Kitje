@@ -39,6 +39,7 @@ folders = "文件夹"
 files = "文件"
 dictionary = "词典"
 web = "网页"
+recent = "最近修改"
 
 [launcher.footer]
 run_as_admin = "以管理员身份运行"
@@ -78,6 +79,13 @@ desc = "网址 · 在浏览器中打开"
 [web]
 search = "在 {engine} 中搜索 “{query}”"
 desc = "网页搜索 · 输入 “{keyword} 关键词” 直接用 {engine} 搜索"
+
+[scope]
+hint = "Tab 在 {name} 中搜索"
+placeholder = "在 {name} 中搜索"
+open = "用 {browser} 打开 {address}"
+search = "用 {browser} 搜索 “{query}”"
+search_desc = "用 {engine}"
 
 [shell]
 mode = "命令行"
@@ -180,6 +188,8 @@ dictionary_prefix_desc = "例如 “d apple”、“d 苹果”"
 fallback = "在结果末尾提供网页搜索"
 fallback_desc = "用默认搜索引擎搜索输入的内容"
 default_engine = "默认搜索引擎"
+browser_keywords = "在浏览器里搜索时也能用关键词"
+browser_keywords_desc = "在浏览器胶囊里输入 “bd 天气” 用百度搜索；关掉后整句都交给默认搜索引擎"
 help = "输入 “关键词 + 空格 + 内容” 直接用对应的引擎搜索，例如 “gh egui”。网址里的 {q} 会换成搜索内容。"
 keyword = "关键词"
 name = "名称"

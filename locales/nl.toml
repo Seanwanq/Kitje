@@ -40,6 +40,7 @@ folders = "Mappen"
 files = "Bestanden"
 dictionary = "Woordenboek"
 web = "Web"
+recent = "Recent gewijzigd"
 
 [launcher.footer]
 run_as_admin = "Als administrator uitvoeren"
@@ -79,6 +80,13 @@ desc = "Webadres · opent in je browser"
 [web]
 search = "Zoeken op {engine} naar “{query}”"
 desc = "Zoeken op het web · typ “{keyword} woorden” om direct op {engine} te zoeken"
+
+[scope]
+hint = "Tab om te zoeken in {name}"
+placeholder = "Zoeken in {name}"
+open = "{address} openen in {browser}"
+search = "Zoeken naar “{query}” in {browser}"
+search_desc = "Met {engine}"
 
 [shell]
 mode = "Opdrachtregel"
@@ -181,6 +189,8 @@ dictionary_prefix_desc = "Bijvoorbeeld “d apple”, “d 苹果”"
 fallback = "Zoeken op het web onder de resultaten aanbieden"
 fallback_desc = "Zoekt wat je typte met de standaardzoekmachine"
 default_engine = "Standaardzoekmachine"
+browser_keywords = "Trefwoorden werken ook in een browser"
+browser_keywords_desc = "In een browsercapsule zoekt “bd weer” op Baidu; uit: alles gaat naar de standaardzoekmachine"
 help = "Typ “trefwoord, spatie, tekst” om met die zoekmachine te zoeken, bijv. “gh egui”. {q} in het adres wordt vervangen door wat je typte."
 keyword = "Trefwoord"
 name = "Naam"

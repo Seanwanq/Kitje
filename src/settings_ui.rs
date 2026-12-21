@@ -475,6 +475,10 @@ impl Settings {
                     }
                 });
             });
+            separator(ui, &c);
+            row(ui, &c, &t("settings.web.browser_keywords"), &t("settings.web.browser_keywords_desc"), |ui| {
+                changed |= toggle(ui, &mut self.cfg.browser_keywords).changed();
+            });
         });
         ui.add_space(4.0);
         ui.label(RichText::new(t("settings.web.help")).color(c.dim).size(12.5));

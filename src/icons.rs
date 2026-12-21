@@ -27,7 +27,12 @@ pub const ICON_PT: f32 = 30.0;
 
 /// Side of a result icon in physical pixels at this display scale.
 pub fn pixel_size(pixels_per_point: f32) -> u32 {
-    (ICON_PT * pixels_per_point).round() as u32
+    pixel_size_pt(ICON_PT, pixels_per_point)
+}
+
+/// Side of an icon `pt` points square in physical pixels at this display scale.
+pub fn pixel_size_pt(pt: f32, pixels_per_point: f32) -> u32 {
+    (pt * pixels_per_point).round() as u32
 }
 
 /// Where to draw an icon centred near `center`: exactly `pixel_size` physical pixels square,
@@ -67,8 +72,6 @@ pub struct Icons {
     tx: Sender<Job>,
     rx: Receiver<(String, Option<ColorImage>)>,
     cache: HashMap<String, Slot>,
-    /// The size the cache holds; a new display scale empties it.
-    px: u32,
 }
 
 impl Icons {
@@ -93,13 +96,13 @@ impl Icons {
                 }
             })
             .expect("spawn icon thread");
-        Self { tx, rx, cache: HashMap::new(), px: 0 }
+        Self { tx, rx, cache: HashMap::new() }
     }
 
     /// Pick up icons the worker has finished.
     pub fn poll(&mut self, ctx: &egui::Context) {
         for (key, img) in self.rx.try_iter() {
-            // Finished after the display scale changed: not needed any more.
+            // Trimmed from the cache meanwhile: not needed any more.
             if !self.cache.contains_key(&key) {
                 continue;
             }
@@ -126,10 +129,8 @@ impl Icons {
     }
 
     fn lookup(&mut self, job: Job) -> Option<egui::TextureId> {
-        if job.px != self.px {
-            self.cache.clear();
-            self.px = job.px;
-        }
+        // Keys carry the size, so several sizes (rows, the capsule) and display scales share
+        // the cache; it is trimmed when it grows.
         if let Some(slot) = self.cache.get(&job.key) {
             return match slot {
                 Slot::Ready(t) => Some(t.id()),
