@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use crate::config::{Config, Engine};
+use crate::i18n::Lang;
 
 /// The wizard's pages, in order.
 pub const PAGES: usize = 6;
@@ -42,6 +43,15 @@ pub fn apply_language_defaults(cfg: &mut Config, lang: &str) {
         Engine::new("tr", translate, &format!("https://translate.google.com/?sl=auto&tl={lang}&text={{q}}")),
     ];
     cfg.default_engine = "g".into();
+}
+
+/// The order page 1 lists the languages in (issue #49): the system's language first, then the
+/// others in their usual order (`Lang::ALL`).
+pub fn language_order(system: Lang) -> [Lang; Lang::ALL.len()] {
+    let mut order = Lang::ALL;
+    // Stable, so the others keep their order.
+    order.sort_by_key(|&l| l != system);
+    order
 }
 
 /// Page 1's entrance (issue #46), `t` seconds into it (`intro_time`): kitje's icon holds in the
@@ -371,6 +381,13 @@ mod tests {
                 .collect();
             assert!(times.windows(2).all(|w| w[0] <= w[1]), "{icon_at:?}: {times:?}");
         }
+    }
+
+    #[test]
+    fn the_system_language_comes_first_then_the_usual_order() {
+        assert_eq!(language_order(Lang::Zh), [Lang::Zh, Lang::En, Lang::Nl]);
+        assert_eq!(language_order(Lang::En), [Lang::En, Lang::Zh, Lang::Nl]);
+        assert_eq!(language_order(Lang::Nl), [Lang::Nl, Lang::Zh, Lang::En]);
     }
 
     #[test]

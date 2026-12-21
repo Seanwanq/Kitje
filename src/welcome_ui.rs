@@ -333,7 +333,7 @@ impl Wizard {
         let y = top + head + 10.0 * (1.0 - intro.list);
         pp.text(pos2(cx, y + 9.0), Align2::CENTER_CENTER, t("welcome.language.title"), FontId::proportional(13.0), p.dim);
         let list_top = y + 18.0 + 14.0;
-        for (i, lang) in Lang::ALL.into_iter().enumerate() {
+        for (i, lang) in welcome::language_order(self.system_lang).into_iter().enumerate() {
             let row = Rect::from_min_size(pos2(cx - 190.0, list_top + i as f32 * (ROW_H + GAP)), vec2(380.0, ROW_H));
             let selected = lang == self.lang;
             let mut hover = false;
@@ -512,12 +512,14 @@ impl Wizard {
                     acts.push(Act::Primary);
                 }
                 if self.page == 0 && list_ready {
-                    let at = Lang::ALL.iter().position(|&l| l == self.lang).unwrap_or(0);
+                    // In the order the list shows them.
+                    let order = welcome::language_order(self.system_lang);
+                    let at = order.iter().position(|&l| l == self.lang).unwrap_or(0);
                     if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
-                        acts.push(Act::Language(Lang::ALL[(at + 1).min(Lang::ALL.len() - 1)]));
+                        acts.push(Act::Language(order[(at + 1).min(order.len() - 1)]));
                     }
                     if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
-                        acts.push(Act::Language(Lang::ALL[at.saturating_sub(1)]));
+                        acts.push(Act::Language(order[at.saturating_sub(1)]));
                     }
                 }
             });
