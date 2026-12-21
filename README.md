@@ -52,6 +52,7 @@ Prefixes, engines and which plugins are on are all set in the settings window.
 | `Ctrl+Shift+Enter` | Run as administrator |
 | `Ctrl+Shift+C` | Copy the full path |
 | `Esc` | Clear the search; again to close |
+| Click / double click | Select a row / open it (`Ctrl`+double click: show in Explorer) |
 
 ## Settings
 

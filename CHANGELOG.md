@@ -41,6 +41,8 @@ release and fails if the tagged version has no section here.
 - Starting kitje points the "start with Windows" entry at the current exe.
 - kitje compiles voidtools' Everything SDK (MIT) itself instead of depending on
   `everything-sdk-sys` (GPL-3.0).
+- In the result list, moving the mouse no longer moves the selection: a click selects a row,
+  a double click opens it (Ctrl+double click shows it in Explorer).
 
 ### Fixed
 

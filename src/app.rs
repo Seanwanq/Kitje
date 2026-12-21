@@ -177,7 +177,6 @@ pub struct Kitje {
     started: bool,
     startup_frames: u8,
     sent_at: Instant,
-    last_pointer: Option<Pos2>,
 
     /// How far the list is scrolled, in points from its top.
     scroll: f32,
@@ -261,7 +260,6 @@ impl Kitje {
             started: false,
             startup_frames: 0,
             sent_at: Instant::now(),
-            last_pointer: None,
             scroll: 0.0,
             scrolled_at: None,
             height: BAR_H,
@@ -295,7 +293,6 @@ impl Kitje {
             self.query = query;
         }
         self.sel_y = None;
-        self.last_pointer = None;
         self.scroll = 0.0;
         self.scrolled_at = None;
         self.queued.clear();
@@ -667,6 +664,19 @@ impl Kitje {
         }
     }
 
+    /// Select the item at `index`, as a click on its row does. Selecting another item drops a
+    /// pending confirmation; clicking the one waiting for it keeps it.
+    fn select(&mut self, index: usize) {
+        if index >= self.items.len() {
+            return;
+        }
+        if index != self.selected {
+            self.confirm = None;
+        }
+        self.selected = index;
+        self.user_moved = true;
+    }
+
     fn copy_path(&mut self) {
         if let (Some(item), Some(ctx)) = (self.items.get(self.selected), win_ctx())
             && !item.path.is_empty()
@@ -851,9 +861,6 @@ impl Kitje {
         let list_painter = painter.with_clip_rect(list_clip);
 
         let pointer = ctx.input(|i| i.pointer.hover_pos());
-        // Only a real mouse move selects: not a pointer that happens to rest where the window opens.
-        let pointer_moved = self.last_pointer.is_some() && pointer != self.last_pointer;
-        self.last_pointer = pointer;
 
         // The wheel scrolls the list, never the selection; the highlight moves with its row.
         // Raw wheel events, not egui's smoothed delta: the list follows the wheel directly.
@@ -916,6 +923,7 @@ impl Kitje {
 
         let mut y = top;
         let mut clicked = None;
+        let mut opened = None;
         let confirm = self.confirm.clone();
         for row in &self.rows {
             match *row {
@@ -937,14 +945,12 @@ impl Kitje {
                         continue;
                     }
                     let resp = ui.interact(rect.intersect(list_clip), egui::Id::unique(("row", i)), Sense::click());
-                    // Not while collecting a new query's results: these rows are about to go.
-                    if resp.hovered() && pointer_moved && self.selected != i && self.batch_until.is_none() {
-                        self.selected = i;
-                        self.user_moved = true;
-                        self.confirm = None;
-                    }
+                    // Hovering only shades the row; a click selects it, a double click opens it.
                     if resp.clicked() {
-                        clicked = Some((i, ctx.input(|inp| inp.modifiers.ctrl)));
+                        clicked = Some(i);
+                    }
+                    if resp.double_clicked() {
+                        opened = Some((i, ctx.input(|inp| inp.modifiers.ctrl)));
                     }
 
                     let rp = &list_painter;
@@ -1087,7 +1093,10 @@ impl Kitje {
             }
         }
 
-        if let Some((i, reveal)) = clicked {
+        if let Some(i) = clicked {
+            self.select(i);
+        }
+        if let Some((i, reveal)) = opened {
             self.activate(i, if reveal { How::Reveal } else { How::Open });
         }
         if animating {
