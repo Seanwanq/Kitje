@@ -78,6 +78,8 @@ pub(crate) struct Palette {
     pub(crate) header: Color32,
     pub(crate) line: Color32,
     pub(crate) accent: Color32,
+    /// Text and glyphs on the accent (`style::on_accent`).
+    pub(crate) on_accent: Color32,
     pub(crate) hover: Color32,
     /// Behind the search field's completion.
     pub(crate) completion: Color32,
@@ -94,7 +96,8 @@ pub(crate) struct Palette {
 
 impl Palette {
     pub(crate) fn new(dark: bool, blur: bool) -> Self {
-        let accent = style::accent();
+        let accent = style::accent(dark);
+        let on_accent = style::on_accent(accent);
         let a = if blur { 178 } else { 250 };
         if dark {
             Self {
@@ -104,6 +107,7 @@ impl Palette {
                 header: Color32::from_rgb(132, 132, 140),
                 line: Color32::from_rgba_unmultiplied(255, 255, 255, 22),
                 accent,
+                on_accent,
                 hover: Color32::from_rgba_unmultiplied(255, 255, 255, 12),
                 completion: Color32::from_rgba_unmultiplied(255, 255, 255, 24),
                 footer: Color32::from_rgba_unmultiplied(255, 255, 255, 8),
@@ -123,6 +127,7 @@ impl Palette {
                 header: Color32::from_rgb(120, 120, 128),
                 line: Color32::from_rgba_unmultiplied(0, 0, 0, 20),
                 accent,
+                on_accent,
                 hover: Color32::from_rgba_unmultiplied(0, 0, 0, 10),
                 completion: Color32::from_rgba_unmultiplied(0, 0, 0, 16),
                 footer: Color32::from_rgba_unmultiplied(0, 0, 0, 6),
@@ -136,6 +141,12 @@ impl Palette {
             }
         }
     }
+}
+
+/// Selected text in the search field: the accent, see-through.
+fn set_text_selection(ctx: &egui::Context, p: &Palette) {
+    let fill = style::with_alpha(p.accent, 110);
+    ctx.all_styles_mut(|s| s.visuals.selection.bg_fill = fill);
 }
 
 /// The online dictionary's answer for the current word.
@@ -192,6 +203,8 @@ pub struct Kitje {
     palette: Palette,
     dark: bool,
     blur: bool,
+    /// `style::theme_generation` when the palette was made.
+    theme_seen: u64,
     was_focused: bool,
     /// Pinyin being typed: the window height waits for it (see `ime`).
     composition: Composition,
@@ -238,14 +251,15 @@ impl Kitje {
             win::init(hwnd, ctx.clone());
         }
         style::install_fonts(&ctx);
-        ctx.global_style_mut(|s| {
-            s.visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(10, 132, 255, 110);
-            s.interaction.selectable_labels = false;
-        });
+        style::follow_system(&ctx);
+        let theme_seen = style::theme_generation();
+        ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
 
         let cfg = config::get();
         let dark = style::is_dark(&cfg);
         let blur = win::style_window(dark);
+        let palette = Palette::new(dark, blur);
+        set_text_selection(&ctx, &palette);
         crate::apps::refresh_if_stale();
         let repaint = ctx.clone();
         let (search_tx, search_rx) = everything::spawn(move || repaint.request_repaint());
@@ -254,7 +268,7 @@ impl Kitje {
 
         Self {
             icons: Icons::new(ctx.clone()),
-            palette: Palette::new(dark, blur),
+            palette,
             cfg,
             query: String::new(),
             sent_query: String::new(),
@@ -283,6 +297,7 @@ impl Kitje {
             online_rx,
             dark,
             blur,
+            theme_seen,
             was_focused: false,
             composition: Composition::default(),
             hold_height_while_composing: false,
@@ -302,14 +317,21 @@ impl Kitje {
         }
     }
 
-    fn on_show(&mut self, ctx: &egui::Context) {
-        self.cfg = config::get();
+    /// Colours and frame for the theme setting and Windows' colours as they are now.
+    fn refresh_theme(&mut self, ctx: &egui::Context) {
+        self.theme_seen = style::theme_generation();
         let dark = style::is_dark(&self.cfg);
         if dark != self.dark || !self.started {
             self.dark = dark;
             self.blur = win::style_window(dark);
         }
         self.palette = Palette::new(self.dark, self.blur);
+        set_text_selection(ctx, &self.palette);
+    }
+
+    fn on_show(&mut self, ctx: &egui::Context) {
+        self.cfg = config::get();
+        self.refresh_theme(ctx);
         crate::apps::refresh_if_stale();
         self.was_focused = false;
         self.composition.reset();
@@ -975,11 +997,11 @@ impl Kitje {
         }
         if self.demo.is_some() {
             // "This is what the shortcut opens", in the welcome wizard's demonstration.
-            let galley = painter.layout_no_wrap(t("welcome.hotkey.launcher_tag"), FontId::proportional(12.0), Color32::WHITE);
+            let galley = painter.layout_no_wrap(t("welcome.hotkey.launcher_tag"), FontId::proportional(12.0), p.on_accent);
             let w = galley.size().x + 20.0;
             let tag = Rect::from_center_size(pos2(right_edge - w / 2.0, bar.center().y), vec2(w, 24.0));
             painter.rect_filled(tag, CornerRadius::same(8), p.accent);
-            painter.galley(tag.center() - galley.size() / 2.0, galley, Color32::WHITE);
+            painter.galley(tag.center() - galley.size() / 2.0, galley, p.on_accent);
             right_edge = tag.left() - 10.0;
         }
         if let Some(mode) = &self.local.mode {
@@ -1000,7 +1022,7 @@ impl Kitje {
         let mut text_left = bar.left() + 48.0;
         if let Some(scope) = &self.scope {
             let max_name_w = (full.width() * 0.4 - CAPSULE_ICON - 26.0).max(40.0);
-            let fg = if self.scope_selected { Color32::WHITE } else { p.accent };
+            let fg = if self.scope_selected { p.on_accent } else { p.accent };
             let name = one_line(&painter, scope.name(), FontId::proportional(15.0), fg, max_name_w);
             let w = 8.0 + CAPSULE_ICON + 6.0 + name.size().x + 12.0;
             let capsule = Rect::from_min_size(pos2(text_left, bar.center().y - CAPSULE_H / 2.0), vec2(w, CAPSULE_H));
@@ -1195,7 +1217,7 @@ impl Kitje {
                         rp.rect_filled(rect, CornerRadius::same(row_radius), p.hover);
                     }
                     let (title_c, sub_c) = if selected {
-                        (Color32::WHITE, Color32::from_rgba_unmultiplied(255, 255, 255, 205))
+                        (p.on_accent, style::with_alpha(p.on_accent, 205))
                     } else {
                         (p.text, p.dim)
                     };
@@ -1416,7 +1438,8 @@ fn draw_icon(painter: &egui::Painter, icons: &mut Icons, icon: &Icon, center: Po
             }
         }
         Icon::Glyph(ch, tint) => {
-            let [r, g, b] = if *tint == Tint::Accent { [p.accent.r(), p.accent.g(), p.accent.b()] } else { tint.rgb() };
+            let [r, g, b] = tint.rgb([p.accent.r(), p.accent.g(), p.accent.b()]);
+            let glyph_color = if *tint == Tint::Accent { p.on_accent } else { Color32::WHITE };
             let tile = Rect::from_center_size(center, vec2(icons::ICON_PT, icons::ICON_PT)).shrink(1.0);
             painter.rect_filled(tile, CornerRadius::same(8), Color32::from_rgb(r, g, b));
             // A soft top highlight gives the tile some depth.
@@ -1425,7 +1448,7 @@ fn draw_icon(painter: &egui::Painter, icons: &mut Icons, icon: &Icon, center: Po
             if selected {
                 painter.rect_stroke(tile, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(90)), egui::StrokeKind::Inside);
             }
-            painter.text(tile.center(), Align2::CENTER_CENTER, *ch, icon_font(15.5), Color32::WHITE);
+            painter.text(tile.center(), Align2::CENTER_CENTER, *ch, icon_font(15.5), glyph_color);
         }
     }
 }
@@ -1508,7 +1531,7 @@ fn keycap_width(painter: &egui::Painter, keys: &str) -> f32 {
 /// Draw a key label right-aligned at `right_center`; returns its width.
 fn keycap(painter: &egui::Painter, right_center: Pos2, keys: &str, on_accent: bool, p: &Palette) -> f32 {
     let (fg, bg, line) = if on_accent {
-        (Color32::WHITE, Color32::from_white_alpha(40), Color32::from_white_alpha(60))
+        (p.on_accent, style::with_alpha(p.on_accent, 40), style::with_alpha(p.on_accent, 60))
     } else {
         (p.dim, p.key_bg, p.key_line)
     };
@@ -1576,6 +1599,9 @@ impl Kitje {
 
         if win::take_show_pending() {
             self.on_show(&ctx);
+        } else if style::theme_changed(&mut self.theme_seen) {
+            // Windows' colours changed while the launcher is open (issue #56).
+            self.refresh_theme(&ctx);
         }
         if let Some(at) = self.demo {
             if at.elapsed() >= Duration::from_millis(2600) {

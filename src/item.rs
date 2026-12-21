@@ -22,9 +22,10 @@ pub enum Tint {
 }
 
 impl Tint {
-    pub fn rgb(self) -> [u8; 3] {
+    /// The tile's colour; `accent` is the window's accent (`style::accent`).
+    pub fn rgb(self, accent: [u8; 3]) -> [u8; 3] {
         match self {
-            Tint::Accent => [10, 132, 255],
+            Tint::Accent => accent,
             Tint::Orange => [255, 149, 0],
             Tint::Red => [255, 69, 58],
             Tint::Green => [48, 176, 82],
