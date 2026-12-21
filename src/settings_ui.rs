@@ -258,8 +258,7 @@ impl Settings {
 
     fn sidebar(&mut self, ui: &mut Ui) {
         let c = &self.colors;
-        // On the glass the logo is the title bar's title, centred in it.
-        ui.add_space(if self.chrome.is_some() { (chrome::TITLE_H - 28.0) / 2.0 } else { 18.0 });
+        ui.add_space(18.0);
         ui.horizontal(|ui| {
             ui.add_space(14.0);
             let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
