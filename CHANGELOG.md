@@ -57,6 +57,8 @@ release and fails if the tagged version has no section here.
 - The accent colour follows Windows as it changes, in every kitje window, without reopening
   it. Like Windows' own controls, a dark window uses a lighter shade of it and a light window
   a darker one, and text on it is black or white, whichever reads better.
+- The launcher's and the welcome wizard's glass is clear instead of frosted: a lighter tint,
+  no grain, and the colours behind it more vivid.
 
 ### Fixed
 
