@@ -28,8 +28,9 @@ release and fails if the tagged version has no section here.
 - kitje can run without Everything (Settings → Files), and notifies once when Everything stops
   working.
 - Version, product name and icon in the exe's file properties.
-- The search field shows, in grey after what you typed, the name of the selected result
-  (the rest of it when it starts with what you typed); `→` takes it.
+- The search field shows, on a grey tint after what you typed, the name of the selected result
+  (the rest of it when it starts with what you typed); `Tab` or `→` takes it. `Tab` no longer
+  moves the selection.
 - At the right of the search field, the icon of what opens the selected result: the program
   a file opens with, the program itself, Explorer for folders, the browser for web rows.
 

@@ -38,6 +38,8 @@ const FADE_S: f32 = 0.14;
 const BATCH_WAIT: Duration = Duration::from_millis(200);
 /// One sweep of the loading light along the bar's bottom edge.
 const FLOW_S: f32 = 1.1;
+/// Padding inside the completion's rounded tint.
+const COMPLETION_PAD: f32 = 6.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum How {
@@ -72,6 +74,8 @@ pub(crate) struct Palette {
     pub(crate) line: Color32,
     pub(crate) accent: Color32,
     pub(crate) hover: Color32,
+    /// Behind the search field's completion.
+    pub(crate) completion: Color32,
     pub(crate) footer: Color32,
     pub(crate) key_bg: Color32,
     pub(crate) key_line: Color32,
@@ -96,6 +100,7 @@ impl Palette {
                 line: Color32::from_rgba_unmultiplied(255, 255, 255, 22),
                 accent,
                 hover: Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+                completion: Color32::from_rgba_unmultiplied(255, 255, 255, 24),
                 footer: Color32::from_rgba_unmultiplied(255, 255, 255, 8),
                 key_bg: Color32::from_rgba_unmultiplied(255, 255, 255, 18),
                 key_line: Color32::from_rgba_unmultiplied(255, 255, 255, 30),
@@ -114,6 +119,7 @@ impl Palette {
                 line: Color32::from_rgba_unmultiplied(0, 0, 0, 20),
                 accent,
                 hover: Color32::from_rgba_unmultiplied(0, 0, 0, 10),
+                completion: Color32::from_rgba_unmultiplied(0, 0, 0, 16),
                 footer: Color32::from_rgba_unmultiplied(0, 0, 0, 6),
                 key_bg: Color32::from_rgba_unmultiplied(0, 0, 0, 10),
                 key_line: Color32::from_rgba_unmultiplied(0, 0, 0, 26),
@@ -731,13 +737,19 @@ impl Kitje {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        // With nothing to complete, → moves the text cursor as usual.
-        if self.completion_shown && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
+        // Tab takes the completion, like Spotlight; with none it does nothing (Tab and Shift+Tab
+        // are always eaten, so focus never leaves the search field). → takes it too, and with
+        // nothing to complete moves the text cursor as usual.
+        let tab = ctx.input_mut(|i| {
+            let _ = i.consume_key(Modifiers::SHIFT, Key::Tab);
+            i.consume_key(Modifiers::NONE, Key::Tab)
+        });
+        if self.completion_shown && (tab || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight))) {
             self.accept_completion(ctx);
         }
         let (down, up, enter_admin, enter_ctrl, enter, esc, copy) = ctx.input_mut(|i| {
-            let down = i.consume_key(Modifiers::NONE, Key::ArrowDown) || i.consume_key(Modifiers::NONE, Key::Tab);
-            let up = i.consume_key(Modifiers::NONE, Key::ArrowUp) || i.consume_key(Modifiers::SHIFT, Key::Tab);
+            let down = i.consume_key(Modifiers::NONE, Key::ArrowDown);
+            let up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
             let enter_admin = i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Enter);
             let enter_ctrl = i.consume_key(Modifiers::CTRL, Key::Enter);
             let enter = i.consume_key(Modifiers::NONE, Key::Enter);
@@ -865,6 +877,9 @@ impl Kitje {
             .id(egui::Id::unique(SEARCH_ID))
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
+            // Tab is ours (it takes the completion): egui must not move focus with it. A
+            // single line never inserts a tab character.
+            .lock_focus(true)
             .font(FontId::proportional(22.0))
             .text_color(p.text)
             .hint_text(egui::RichText::new(t("launcher.hint")).color(p.dim).font(FontId::proportional(22.0)))
@@ -889,12 +904,27 @@ impl Kitje {
             .and_then(|item| completion::ghost(&self.query, &item.title, item.is_answer()));
         self.completion_shown = false;
         if let Some(ghost) = ghost {
-            let x = out.galley_pos.x + out.galley.size().x;
-            let max_w = field.right() - x;
+            // On a rounded tint, like Spotlight. A leading space stays outside the tint; the
+            // rest of a name starts right at the cursor, its tint padded only to the right.
+            let gap = if ghost.starts_with(' ') { painter.layout_no_wrap(" ".into(), FontId::proportional(22.0), p.dim).size().x } else { 0.0 };
+            let text = ghost.trim_start();
+            let pad_l = if gap > 0.0 { COMPLETION_PAD } else { 0.0 };
+            let x = out.galley_pos.x + out.galley.size().x + gap;
+            let max_w = field.right() - x - pad_l - COMPLETION_PAD;
             if max_w >= 24.0 {
-                let font = FontId::proportional(22.0);
-                let galley = one_line(&painter, &ghost, font, p.dim, max_w);
-                painter.with_clip_rect(field).galley(pos2(x, out.galley_pos.y), galley, p.dim);
+                let galley = one_line(&painter, text, FontId::proportional(22.0), p.dim, max_w);
+                let text_pos = pos2(x + pad_l, out.galley_pos.y);
+                // The line's top has room for accents the text rarely has: start lower, so
+                // the tint sits evenly around the letters, descenders included.
+                let pill = Rect::from_min_size(text_pos, galley.size())
+                    .with_min_y(text_pos.y + 6.0)
+                    .with_min_x(x)
+                    .with_max_x(text_pos.x + galley.size().x + COMPLETION_PAD);
+                // Square where it meets the cursor, like selected text continuing the word.
+                let corners = if gap > 0.0 { CornerRadius::same(7) } else { CornerRadius { nw: 0, sw: 0, ne: 7, se: 7 } };
+                let clip = painter.with_clip_rect(field);
+                clip.rect_filled(pill, corners, p.completion);
+                clip.galley(text_pos, galley, p.dim);
                 self.completion_shown = true;
             }
         }
