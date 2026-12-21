@@ -131,8 +131,6 @@ struct Wizard {
     hotkey: HotkeyPage,
     everything: EverythingPage,
     prefs: PrefsPage,
-    /// The acrylic grain, on composition glass.
-    grain: Option<egui::TextureHandle>,
 }
 
 impl Wizard {
@@ -184,7 +182,6 @@ impl Wizard {
             hotkey: HotkeyPage::new(),
             everything: EverythingPage::new(),
             prefs: PrefsPage::new(),
-            grain: None,
         }
     }
 
@@ -499,7 +496,7 @@ impl Wizard {
             self.palette = Palette::new(self.dark, self.blur);
         }
         let full = ui.max_rect();
-        crate::glass::paint_backdrop(ui.painter(), full, self.palette.tint, &mut self.grain);
+        crate::glass::paint_backdrop(ui.painter(), full, self.palette.tint);
         // No title bar: drag the window by its background.
         let drag = ui.interact(full, egui::Id::unique("kitje-welcome").with("drag"), Sense::drag());
         if drag.drag_started() {

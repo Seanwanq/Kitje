@@ -3,12 +3,15 @@
 //! acrylic, so the corners can be 20 px instead of DWM's fixed 8 px.
 //!
 //! Bottom to top: the host backdrop (what is behind the window, blurred by the system, the same
-//! source as system acrylic), a tint, egui's swap chain, and a hairline border. Each layer is
-//! sized relative to the window and cut by the same nine-grid mask with rounded corners, so DWM
-//! keeps them at the window's size by itself while kitje animates the height; nothing in this
-//! tree changes per frame. (The research found that per-frame changes to visual sizes showed up
-//! only after the animation had ended; this way there are none.) The acrylic grain is drawn by
-//! egui, since composition cannot tile a texture without effects.
+//! source as system acrylic) with its colours made more vivid, a light tint, egui's swap chain,
+//! and a hairline border. Each layer is sized relative to the window and cut by the same
+//! nine-grid mask with rounded corners, so DWM keeps them at the window's size by itself while
+//! kitje animates the height; nothing in this tree changes per frame. (The research found that
+//! per-frame changes to visual sizes showed up only after the animation had ended; this way
+//! there are none.)
+//!
+//! Unlike system acrylic there is no grain and the tint lets most of the backdrop through (#58):
+//! clear glass rather than frosted. The saturation keeps that from looking grey.
 
 use eframe::egui::Color32;
 use windows::System::DispatcherQueueController;
@@ -36,40 +39,31 @@ pub const RADIUS: f32 = 20.0;
 /// so it looks the same size. 1.4 × 20 = 28 also fits the 60 pt collapsed launcher (≤ 30).
 const SMOOTH_EXTENT: f32 = 1.4;
 const SMOOTH_POWER: f32 = 3.0;
-/// The grain texture's side in pixels, and how strongly it is laid over the tint (acrylic's
-/// noise is at 2 %, which is 5 of 255).
-pub const GRAIN_SIDE: usize = 64;
-pub const GRAIN_COLOR: Color32 = Color32::from_rgba_premultiplied(5, 5, 5, 5);
+/// How much more saturated the blurred backdrop is drawn than it is (1 = as it is).
+pub const SATURATION: f32 = 1.7;
 
-/// The window's backdrop as egui draws it: the tint over DWM's acrylic, or on the glass (where
-/// the tint is in the composition tree) acrylic's grain. `grain` keeps the texture.
-pub fn paint_backdrop(painter: &eframe::egui::Painter, rect: eframe::egui::Rect, tint: Color32, grain: &mut Option<eframe::egui::TextureHandle>) {
-    use eframe::egui::{CornerRadius, Mesh, Pos2, Rect};
+/// The window's backdrop as egui draws it: the tint over DWM's acrylic; nothing on the glass,
+/// where the tint is in the composition tree.
+pub fn paint_backdrop(painter: &eframe::egui::Painter, rect: eframe::egui::Rect, tint: Color32) {
     if !crate::win::glass() {
-        painter.rect_filled(rect, CornerRadius::ZERO, tint);
-        return;
+        painter.rect_filled(rect, eframe::egui::CornerRadius::ZERO, tint);
     }
-    let texture = grain.get_or_insert_with(|| self::grain(painter.ctx()));
-    let mut mesh = Mesh::with_texture(texture.id());
-    let tiles = rect.size() / GRAIN_SIDE as f32;
-    mesh.add_rect_with_uv(rect, Rect::from_min_size(Pos2::ZERO, tiles), GRAIN_COLOR);
-    painter.add(mesh);
 }
 
-/// Acrylic's grain: grey noise, tiled.
-fn grain(ctx: &eframe::egui::Context) -> eframe::egui::TextureHandle {
-    let mut state: u32 = 0x9E37_79B9;
-    let pixels: Vec<Color32> = (0..GRAIN_SIDE * GRAIN_SIDE)
-        .map(|_| {
-            // xorshift32: the same grain every time.
-            state ^= state << 13;
-            state ^= state >> 17;
-            state ^= state << 5;
-            Color32::from_gray((state >> 24) as u8)
-        })
-        .collect();
-    let image = eframe::egui::ColorImage::new([GRAIN_SIDE, GRAIN_SIDE], pixels);
-    ctx.load_texture("kitje-grain", image, eframe::egui::TextureOptions::NEAREST_REPEAT)
+/// The colour matrix that scales saturation by `s` around Rec. 709 luminance, as Direct2D's
+/// D2D1_MATRIX_5X4_F (row by row: what R, G, B, A and a constant add to R, G, B, A). Greys stay
+/// as they are, so it works on premultiplied colours too.
+pub(crate) fn saturation_matrix(s: f32) -> [f32; 20] {
+    let (r, g, b) = (0.2126 * (1.0 - s), 0.7152 * (1.0 - s), 0.0722 * (1.0 - s));
+    #[rustfmt::skip]
+    let m = [
+        r + s, r,     r,     0.0,
+        g,     g + s, g,     0.0,
+        b,     b,     b + s, 0.0,
+        0.0,   0.0,   0.0,   1.0,
+        0.0,   0.0,   0.0,   0.0,
+    ];
+    m
 }
 /// A rounded corner's coverage as a nine-grid source: a square of `side` pixels whose corners
 /// are rounded with `radius` pixels, white and premultiplied (BGRA). With `stroke`, only a ring
@@ -127,20 +121,48 @@ pub fn mask_image(radius: f32, stroke: Option<f32>) -> MaskImage {
     MaskImage { pixels, side, inset }
 }
 
-/// Direct2D's Composite effect in "destination in" mode: the first source, kept where the
-/// second is opaque. A mask brush does not take the host backdrop as its source; an effect does
-/// (that is how acrylic itself is built).
+/// A Direct2D effect described for composition, which builds it from the effect's id, its
+/// properties by index and its sources. A mask brush does not take the host backdrop as its
+/// source; an effect does (that is how acrylic itself is built).
 #[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
-struct KeepWhere {
+struct D2dEffect {
     name: std::sync::Mutex<HSTRING>,
-    sources: [IGraphicsEffectSource; 2],
+    id: GUID,
+    properties: Vec<IPropertyValue>,
+    sources: Vec<IGraphicsEffectSource>,
 }
 
 /// CLSID_D2D1Composite.
 const D2D1_COMPOSITE: GUID = GUID::from_u128(0x48fc9f51_f6ac_48f1_8b58_3b28ac46f76d);
 const D2D1_COMPOSITE_MODE_DESTINATION_IN: u32 = 3;
+/// CLSID_D2D1ColorMatrix.
+const D2D1_COLOR_MATRIX: GUID = GUID::from_u128(0x921f03d6_641c_47df_852d_b4bb6153ae11);
+const D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED: u32 = 1;
 
-impl IGraphicsEffect_Impl for KeepWhere_Impl {
+impl D2dEffect {
+    fn effect(name: &str, id: GUID, properties: Vec<IPropertyValue>, sources: Vec<IGraphicsEffectSource>) -> IGraphicsEffect {
+        D2dEffect { name: std::sync::Mutex::new(HSTRING::from(name)), id, properties, sources }.into()
+    }
+
+    /// The first source, kept where the second is opaque (Composite, "destination in").
+    fn keep_where(source: IGraphicsEffectSource, mask: IGraphicsEffectSource) -> windows::core::Result<IGraphicsEffect> {
+        let mode = PropertyValue::CreateUInt32(D2D1_COMPOSITE_MODE_DESTINATION_IN)?.cast()?;
+        Ok(Self::effect("RoundedBackdrop", D2D1_COMPOSITE, vec![mode], vec![source, mask]))
+    }
+
+    /// `source` with its saturation scaled by `s` (ColorMatrix).
+    fn saturate(source: IGraphicsEffectSource, s: f32) -> windows::core::Result<IGraphicsEffect> {
+        let properties = vec![
+            PropertyValue::CreateSingleArray(&saturation_matrix(s))?.cast()?,
+            PropertyValue::CreateUInt32(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)?.cast()?,
+            // Clamp: more saturation must not push channels past 1.
+            PropertyValue::CreateBoolean(true)?.cast()?,
+        ];
+        Ok(Self::effect("Vivid", D2D1_COLOR_MATRIX, properties, vec![source]))
+    }
+}
+
+impl IGraphicsEffect_Impl for D2dEffect_Impl {
     fn Name(&self) -> windows::core::Result<HSTRING> {
         Ok(self.name.lock().unwrap().clone())
     }
@@ -151,11 +173,11 @@ impl IGraphicsEffect_Impl for KeepWhere_Impl {
     }
 }
 
-impl IGraphicsEffectSource_Impl for KeepWhere_Impl {}
+impl IGraphicsEffectSource_Impl for D2dEffect_Impl {}
 
-impl IGraphicsEffectD2D1Interop_Impl for KeepWhere_Impl {
+impl IGraphicsEffectD2D1Interop_Impl for D2dEffect_Impl {
     fn GetEffectId(&self) -> windows::core::Result<GUID> {
-        Ok(D2D1_COMPOSITE)
+        Ok(self.id)
     }
 
     fn GetNamedPropertyMapping(&self, _name: &PCWSTR, _index: *mut u32, _mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING) -> windows::core::Result<()> {
@@ -164,14 +186,11 @@ impl IGraphicsEffectD2D1Interop_Impl for KeepWhere_Impl {
     }
 
     fn GetPropertyCount(&self) -> windows::core::Result<u32> {
-        Ok(1)
+        Ok(self.properties.len() as u32)
     }
 
     fn GetProperty(&self, index: u32) -> windows::core::Result<IPropertyValue> {
-        match index {
-            0 => PropertyValue::CreateUInt32(D2D1_COMPOSITE_MODE_DESTINATION_IN)?.cast(),
-            _ => Err(windows::Win32::Foundation::E_BOUNDS.into()),
-        }
+        self.properties.get(index as usize).cloned().ok_or_else(|| windows::Win32::Foundation::E_BOUNDS.into())
     }
 
     fn GetSource(&self, index: u32) -> windows::core::Result<IGraphicsEffectSource> {
@@ -262,17 +281,13 @@ impl Glass {
         }
     }
 
-    /// The blurred backdrop, cut by the rounded mask through an effect.
+    /// The blurred backdrop, more saturated and cut by the rounded mask, through effects.
     fn add_backdrop(&self) -> windows::core::Result<()> {
         let c = &self.compositor;
-        let effect: IGraphicsEffect = KeepWhere {
-            name: std::sync::Mutex::new(HSTRING::from("RoundedBackdrop")),
-            sources: [
-                CompositionEffectSourceParameter::Create(&HSTRING::from("backdrop"))?.cast()?,
-                CompositionEffectSourceParameter::Create(&HSTRING::from("mask"))?.cast()?,
-            ],
-        }
-        .into();
+        let backdrop: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("backdrop"))?.cast()?;
+        let vivid: IGraphicsEffectSource = D2dEffect::saturate(backdrop, SATURATION)?.cast()?;
+        let mask = CompositionEffectSourceParameter::Create(&HSTRING::from("mask"))?.cast()?;
+        let effect = D2dEffect::keep_where(vivid, mask)?;
         let brush = c.CreateEffectFactory(&effect)?.CreateBrush()?;
         brush.SetSourceParameter(&HSTRING::from("backdrop"), &c.CreateHostBackdropBrush()?)?;
         brush.SetSourceParameter(&HSTRING::from("mask"), &self.fill_mask)?;
@@ -400,6 +415,31 @@ mod tests {
         // so the pixel 4 in on the diagonal (centre ≈ 6.4 px from the corner) is outside.
         assert_eq!(alpha(&m, 4, 4), 0, "diagonal cut");
         assert_eq!(alpha(&m, 7, 7), 255, "inside past the cut");
+    }
+
+    /// `rgb` through a D2D1_MATRIX_5X4_F (a row vector times the matrix).
+    fn apply(m: &[f32; 20], rgb: [f32; 3]) -> [f32; 3] {
+        let v = [rgb[0], rgb[1], rgb[2], 1.0];
+        std::array::from_fn(|col| (0..4).map(|row| v[row] * m[row * 4 + col]).sum::<f32>() + m[16 + col])
+    }
+
+    #[test]
+    fn saturation_keeps_greys_and_pushes_colours_apart() {
+        let m = saturation_matrix(SATURATION);
+        for grey in [0.0, 0.3, 1.0] {
+            let out = apply(&m, [grey; 3]);
+            assert!(out.iter().all(|c| (c - grey).abs() < 1e-5), "{grey} became {out:?}");
+        }
+        let [r, g, b] = apply(&m, [0.6, 0.4, 0.4]);
+        assert!(r > 0.6 && g < 0.4 && b < 0.4, "a reddish grey gets redder: {r} {g} {b}");
+        assert_eq!(m[15], 1.0, "alpha untouched");
+    }
+
+    #[test]
+    fn saturation_one_changes_nothing() {
+        let m = saturation_matrix(1.0);
+        let out = apply(&m, [0.2, 0.5, 0.9]);
+        assert!(out.iter().zip([0.2, 0.5, 0.9]).all(|(a, b)| (a - b).abs() < 1e-6), "{out:?}");
     }
 
     #[test]
