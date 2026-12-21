@@ -215,6 +215,12 @@ impl Wizard {
         self.icons.get(&self.exe, Kind::File, icon_px(pixels_per_point))
     }
 
+    /// How far kitje's icon has faded in: from when it came, so a late one fades in too
+    /// (`welcome::icon_shown`).
+    fn icon_shown(&self) -> f32 {
+        self.opened.map_or(0.0, |at| welcome::icon_shown(at.elapsed().as_secs_f32(), self.icon_at))
+    }
+
     /// The language list can be used once it has mostly faded in.
     fn list_ready(&self) -> bool {
         self.intro().list > 0.5
@@ -299,7 +305,9 @@ impl Wizard {
         let painter = ui.painter().clone();
         let intro = self.intro();
         let ready = self.list_ready();
-        let mut animating = self.intro_elapsed() < welcome::INTRO_END;
+        let icon = self.icon_shown();
+        // Until the entrance is over, and while an icon that came late is still fading in.
+        let mut animating = self.intro_elapsed() < welcome::INTRO_END || (self.icon_at.is_some() && icon < 1.0);
 
         // Icon + greeting + title + the rows + hint, centred; the icon starts in the middle.
         const ROW_H: f32 = 46.0;
@@ -313,7 +321,7 @@ impl Wizard {
         let top = middle - block / 2.0;
         let cx = rect.center().x;
         let icon_y = middle + (top + ICON / 2.0 - middle) * intro.rise;
-        self.draw_icon(ui, pos2(cx, icon_y), intro.icon);
+        self.draw_icon(ui, pos2(cx, icon_y), icon);
 
         let mut gp = painter.clone();
         gp.multiply_opacity(intro.greeting);
