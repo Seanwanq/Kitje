@@ -204,4 +204,8 @@ pub mod glyph {
     pub const CHECK: char = '\u{E73E}';
     pub const MORE: char = '\u{E712}';
     pub const DASH: char = '\u{E738}';
+    pub const CHROME_MINIMIZE: char = '\u{E921}';
+    pub const CHROME_MAXIMIZE: char = '\u{E922}';
+    pub const CHROME_RESTORE: char = '\u{E923}';
+    pub const CHROME_CLOSE: char = '\u{E8BB}';
 }

@@ -7,6 +7,7 @@ mod autostart;
 mod browsers;
 mod calc;
 mod catalog;
+mod chrome;
 mod completion;
 mod config;
 mod currency;

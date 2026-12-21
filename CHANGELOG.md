@@ -61,6 +61,10 @@ release and fails if the tagged version has no section here.
   no grain, and the colours behind it more vivid.
 - On Windows 11 the launcher opens by shrinking into place out of a blur and closes by growing
   away into one, instead of fading in and vanishing.
+- The settings window and the Everything troubleshooter have kitje's own title bar instead of
+  the system's, with rounded corners and the launcher's glass: behind the settings sidebar and
+  behind the whole troubleshooter. They still drag, snap (including snap layouts on the
+  maximize button), resize and maximize like any window.
 
 ### Fixed
 
