@@ -818,6 +818,25 @@ impl Kitje {
             p.dim,
         );
         let mut right_edge = bar.right() - 18.0;
+        // Rightmost: the program that opens the selected item (issue #52). Its own icon while
+        // that loads, or when Windows names none.
+        if let Some(item) = self.items.get(self.selected) {
+            let center = pos2(right_edge - icons::ICON_PT / 2.0, bar.center().y);
+            let px = icons::pixel_size(ctx.pixels_per_point());
+            let tex = match opener(item) {
+                Opener::Row => None,
+                Opener::Assoc(assoc) => self.icons.opener(&assoc, px),
+                Opener::Explorer => {
+                    let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+                    self.icons.get(&format!(r"{windir}\explorer.exe"), Kind::File, px)
+                }
+            };
+            match tex {
+                Some(tex) => draw_texture(&painter, tex, center),
+                None => draw_icon(&painter, &mut self.icons, &item.icon, center, false, p),
+            }
+            right_edge = center.x - icons::ICON_PT / 2.0 - 12.0;
+        }
         if self.demo.is_some() {
             // "This is what the shortcut opens", in the welcome wizard's demonstration.
             let galley = painter.layout_no_wrap(t("welcome.hotkey.launcher_tag"), FontId::proportional(12.0), Color32::WHITE);
@@ -1008,40 +1027,7 @@ impl Kitje {
                         (p.text, p.dim)
                     };
 
-                    // Icon.
-                    let icon_center = pos2(rect.left() + 27.0, rect.center().y);
-                    let icon_rect = Rect::from_center_size(icon_center, vec2(30.0, 30.0));
-                    match &item.icon {
-                        Icon::Path(path, kind) => {
-                            // Exactly the physical pixels the texture has, on whole pixels.
-                            let ppp = ctx.pixels_per_point();
-                            if let Some(tex) = self.icons.get(path, *kind, icons::pixel_size(ppp)) {
-                                let r = icons::icon_rect(icon_center, ppp);
-                                rp.image(tex, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                            }
-                        }
-                        Icon::Glyph(ch, tint) => {
-                            let [r, g, b] = if *tint == Tint::Accent {
-                                [p.accent.r(), p.accent.g(), p.accent.b()]
-                            } else {
-                                tint.rgb()
-                            };
-                            let base = Color32::from_rgb(r, g, b);
-                            let tile = icon_rect.shrink(1.0);
-                            rp.rect_filled(tile, CornerRadius::same(8), base);
-                            // A soft top highlight gives the tile some depth.
-                            let hi = Rect::from_min_max(tile.min, pos2(tile.max.x, tile.center().y));
-                            rp.rect_filled(
-                                hi,
-                                CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 },
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-                            );
-                            if selected {
-                                rp.rect_stroke(tile, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(90)), egui::StrokeKind::Inside);
-                            }
-                            rp.text(tile.center(), Align2::CENTER_CENTER, *ch, icon_font(15.5), Color32::WHITE);
-                        }
-                    }
+                    draw_icon(rp, &mut self.icons, &item.icon, pos2(rect.left() + 27.0, rect.center().y), selected, p);
 
                     // Title and subtitle, cut with an ellipsis when too long.
                     let text_left = rect.left() + 52.0;
@@ -1204,6 +1190,64 @@ fn reveal(scroll: f32, (top, bottom): (f32, f32), view_h: f32) -> f32 {
         (bottom - view_h).min(top)
     } else {
         scroll
+    }
+}
+
+/// Draw a result icon centred at `center`: the shell icon for a path, or a glyph on a tile.
+/// `selected`: on the accent highlight, where the tile gets a light rim.
+fn draw_icon(painter: &egui::Painter, icons: &mut Icons, icon: &Icon, center: Pos2, selected: bool, p: &Palette) {
+    match icon {
+        Icon::Path(path, kind) => {
+            let ppp = painter.ctx().pixels_per_point();
+            if let Some(tex) = icons.get(path, *kind, icons::pixel_size(ppp)) {
+                draw_texture(painter, tex, center);
+            }
+        }
+        Icon::Glyph(ch, tint) => {
+            let [r, g, b] = if *tint == Tint::Accent { [p.accent.r(), p.accent.g(), p.accent.b()] } else { tint.rgb() };
+            let tile = Rect::from_center_size(center, vec2(icons::ICON_PT, icons::ICON_PT)).shrink(1.0);
+            painter.rect_filled(tile, CornerRadius::same(8), Color32::from_rgb(r, g, b));
+            // A soft top highlight gives the tile some depth.
+            let hi = Rect::from_min_max(tile.min, pos2(tile.max.x, tile.center().y));
+            painter.rect_filled(hi, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, Color32::from_rgba_unmultiplied(255, 255, 255, 28));
+            if selected {
+                painter.rect_stroke(tile, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(90)), egui::StrokeKind::Inside);
+            }
+            painter.text(tile.center(), Align2::CENTER_CENTER, *ch, icon_font(15.5), Color32::WHITE);
+        }
+    }
+}
+
+/// An icon texture, exactly the physical pixels it has, on whole pixels.
+fn draw_texture(painter: &egui::Painter, tex: egui::TextureId, center: Pos2) {
+    let r = icons::icon_rect(center, painter.ctx().pixels_per_point());
+    painter.image(tex, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+}
+
+/// What the search field's right-hand icon shows for an item (issue #52): the program that
+/// opens it, where that is not simply the item's own icon.
+#[derive(Debug, PartialEq)]
+enum Opener {
+    /// The item's own icon, as in its row.
+    Row,
+    /// The program Windows opens this file type (".pdf") or protocol ("http") with.
+    Assoc(String),
+    /// Explorer, for folders.
+    Explorer,
+}
+
+fn opener(item: &Item) -> Opener {
+    match (&item.icon, &item.action) {
+        (Icon::Path(_, Kind::Folder), _) => Opener::Explorer,
+        (Icon::Path(path, kind), _) if icons::has_own_icon(path, *kind) => Opener::Row,
+        (Icon::Path(path, Kind::File), _) => {
+            let ext = icons::extension(path);
+            if ext.is_empty() { Opener::Row } else { Opener::Assoc(format!(".{ext}")) }
+        }
+        (Icon::Glyph(..), Action::Open(url)) if url.starts_with("http://") || url.starts_with("https://") => {
+            Opener::Assoc("http".into())
+        }
+        _ => Opener::Row,
     }
 }
 
@@ -1407,6 +1451,41 @@ mod tests {
         let mut rows = vec![Row::Header("Top".into()), Row::Item(0), Row::Header("Files".into())];
         rows.extend((1..=n).map(Row::Item));
         rows
+    }
+
+    fn file(path: &str, kind: Kind) -> Item {
+        let item = Item::new("x", "", Icon::Path(path.into(), kind), Action::Open(path.into()));
+        Item { remember: true, path: path.into(), ..item }
+    }
+
+    #[test]
+    fn files_show_the_program_that_opens_their_type() {
+        assert_eq!(opener(&file(r"C:\a\Report.PDF", Kind::File)), Opener::Assoc(".pdf".into()));
+        assert_eq!(opener(&file(r"C:\a\Makefile", Kind::File)), Opener::Row, "no type, no program");
+    }
+
+    #[test]
+    fn programs_shortcuts_and_windows_show_their_own_icon() {
+        assert_eq!(opener(&file(r"C:\x\git.exe", Kind::File)), Opener::Row);
+        assert_eq!(opener(&file(r"C:\x\Chrome.lnk", Kind::App)), Opener::Row);
+        assert_eq!(opener(&file("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", Kind::App)), Opener::Row);
+        let window = Item::new("Doc", "", Icon::Path(r"C:\x\WINWORD.EXE".into(), Kind::File), Action::Switch(1));
+        assert_eq!(opener(&window), Opener::Row);
+    }
+
+    #[test]
+    fn folders_show_explorer() {
+        assert_eq!(opener(&file(r"C:\Users", Kind::Folder)), Opener::Explorer);
+    }
+
+    #[test]
+    fn web_rows_show_the_browser_and_other_glyph_rows_their_tile() {
+        let web = Item::new("rust", "", Icon::Glyph(glyph::GLOBE, Tint::Blue), Action::Open("https://example.com/?q=rust".into()));
+        assert_eq!(opener(&web), Opener::Assoc("http".into()));
+        let settings = Item::new("Display", "", Icon::Glyph(glyph::DISPLAY, Tint::Blue), Action::Open("ms-settings:display".into()));
+        assert_eq!(opener(&settings), Opener::Row);
+        let calc = Item::new("36", "", Icon::Glyph(glyph::CALC, Tint::Orange), Action::Copy("36".into()));
+        assert_eq!(opener(&calc), Opener::Row);
     }
 
     #[test]

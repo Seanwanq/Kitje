@@ -30,6 +30,8 @@ release and fails if the tagged version has no section here.
 - Version, product name and icon in the exe's file properties.
 - The search field shows, in grey after what you typed, the name of the selected result
   (the rest of it when it starts with what you typed); `→` takes it.
+- At the right of the search field, the icon of what opens the selected result: the program
+  a file opens with, the program itself, Explorer for folders, the browser for web rows.
 
 ### Changed
 
