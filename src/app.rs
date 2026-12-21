@@ -70,8 +70,8 @@ enum ListKey {
 }
 
 /// How much of the composition glass's tint covers the blurred backdrop (of 255), dark and
-/// light: little, so the glass looks clear rather than frosted (#58). The dark tint is near
-/// black, so over a bright backdrop the glass still reads as dark and grey text stays legible.
+/// light: little, so the glass looks clear rather than frosted (#58). What keeps text legible
+/// over a bright (or, light, a dark) backdrop is the smoke under it (`glass::SMOKE`, #64).
 const GLASS_ALPHA_DARK: u8 = 153;
 const GLASS_ALPHA_LIGHT: u8 = 153;
 
@@ -109,8 +109,9 @@ impl Palette {
             Self {
                 tint: Color32::from_rgba_unmultiplied(30, 30, 33, a),
                 text: Color32::from_rgb(238, 238, 242),
-                dim: Color32::from_rgb(150, 150, 158),
-                header: Color32::from_rgb(132, 132, 140),
+                // At least 4.3:1 on the smoked glass over white (#64).
+                dim: Color32::from_rgb(175, 175, 183),
+                header: Color32::from_rgb(165, 165, 173),
                 line: Color32::from_rgba_unmultiplied(255, 255, 255, 22),
                 accent,
                 on_accent,
@@ -129,8 +130,9 @@ impl Palette {
             Self {
                 tint: Color32::from_rgba_unmultiplied(248, 248, 250, a),
                 text: Color32::from_rgb(22, 22, 26),
-                dim: Color32::from_rgb(104, 104, 112),
-                header: Color32::from_rgb(120, 120, 128),
+                // At least 3.8:1 on the smoked glass over black (#64).
+                dim: Color32::from_rgb(84, 84, 92),
+                header: Color32::from_rgb(96, 96, 104),
                 line: Color32::from_rgba_unmultiplied(0, 0, 0, 20),
                 accent,
                 on_accent,
