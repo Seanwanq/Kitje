@@ -140,6 +140,7 @@ fn main() {
         ipc::send(ipc::Msg::Show);
         return;
     }
+    win::close_windows_with_launcher();
 
     // First run: write the settings for the system language before anything reads them, so
     // they are complete even if the welcome wizard is closed half-way.

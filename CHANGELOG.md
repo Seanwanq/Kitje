@@ -41,3 +41,8 @@ release and fails if the tagged version has no section here.
 - Starting kitje points the "start with Windows" entry at the current exe.
 - kitje compiles voidtools' Everything SDK (MIT) itself instead of depending on
   `everything-sdk-sys` (GPL-3.0).
+
+### Fixed
+
+- Quitting kitje also closes the windows it opened (Settings, the welcome guide, the
+  Everything troubleshooter), and so does kitje ending unexpectedly.

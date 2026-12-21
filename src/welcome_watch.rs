@@ -38,14 +38,14 @@ pub fn is_open() -> bool {
 }
 
 /// Start the wizard process and, when nothing watches one yet, wait for it to close.
-pub fn start(cmd: &mut std::process::Command) {
+pub fn start(args: &[&str]) {
     if WATCHED.swap(true, Ordering::Relaxed) {
         // A wizard is open already: this one only brings it to the front.
-        let _ = cmd.spawn();
+        let _ = crate::win::spawn_window(args);
         return;
     }
-    match cmd.spawn() {
-        Ok(mut child) => {
+    match crate::win::spawn_window(args) {
+        Some(mut child) => {
             expect();
             std::thread::spawn(move || {
                 let _ = child.wait();
@@ -53,7 +53,7 @@ pub fn start(cmd: &mut std::process::Command) {
                 crate::ipc::send(crate::ipc::Msg::WelcomeClosed);
             });
         }
-        Err(_) => WATCHED.store(false, Ordering::Relaxed),
+        None => WATCHED.store(false, Ordering::Relaxed),
     }
 }
 

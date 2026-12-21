@@ -761,14 +761,7 @@ pub(crate) fn button(
 
 /// Start the wizard as its own process.
 pub fn open(first_run: bool) {
-    if let Ok(exe) = std::env::current_exe() {
-        let mut cmd = std::process::Command::new(exe);
-        cmd.arg("--welcome");
-        if first_run {
-            cmd.arg("--first-run");
-        }
-        crate::welcome_watch::start(&mut cmd);
-    }
+    crate::welcome_watch::start(if first_run { &["--welcome", "--first-run"] } else { &["--welcome"] });
 }
 
 /// `kitje --welcome [--first-run]`

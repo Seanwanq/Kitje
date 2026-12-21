@@ -409,11 +409,70 @@ pub fn system(cmd: crate::item::SysCmd) {
     }
 }
 
+/// The job holding the kitje windows the launcher opened (settings, welcome wizard,
+/// troubleshooter), as a raw handle. Only the launcher has one.
+static WINDOWS_JOB: OnceLock<isize> = OnceLock::new();
+
+/// Called once by the launcher: from now on the kitje windows it opens close when it exits,
+/// whether it quits or crashes, because Windows ends a job's processes when its last handle
+/// closes. The launcher itself stays out of the job, so the programs it opens are not
+/// affected, and what a window starts (Everything, winget, a browser) leaves the job by itself.
+pub fn close_windows_with_launcher() {
+    use windows::Win32::System::JobObjects::{
+        CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    unsafe {
+        let job = match CreateJobObjectW(None, PCWSTR::null()) {
+            Ok(job) => job,
+            Err(e) => {
+                crate::trace(&format!("no job for the kitje windows: {e}"));
+                return;
+            }
+        };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+        let set = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if let Err(e) = set {
+            crate::trace(&format!("no job for the kitje windows: {e}"));
+            let _ = windows::Win32::Foundation::CloseHandle(job);
+            return;
+        }
+        // Never closed: the handle closes, and the job ends its windows, when the launcher exits.
+        let _ = WINDOWS_JOB.set(job.0 as isize);
+    }
+}
+
+/// Start a kitje window as its own process: `kitje <args>`. In the launcher it goes into the
+/// job, so it closes when the launcher does; anywhere else it is only started.
+pub fn spawn_window(args: &[&str]) -> Option<std::process::Child> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::AssignProcessToJobObject;
+    let exe = std::env::current_exe().ok()?;
+    let child = std::process::Command::new(exe).args(args).spawn().ok()?;
+    if let Some(&job) = WINDOWS_JOB.get()
+        && let Err(e) = unsafe { AssignProcessToJobObject(HANDLE(job as *mut c_void), HANDLE(child.as_raw_handle())) }
+    {
+        crate::trace(&format!("kitje {} stays open after the launcher: {e}", args.join(" ")));
+    }
+    Some(child)
+}
+
+/// Quit kitje: the tray menu, the launcher's Quit command and `kitje --quit`. The kitje
+/// windows it opened close with it (see [`close_windows_with_launcher`]).
+pub fn quit() -> ! {
+    std::process::exit(0)
+}
+
 /// Open the settings window (a second kitje process).
 pub fn open_settings() {
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).arg("--settings").spawn();
-    }
+    let _ = spawn_window(&["--settings"]);
 }
 
 /// Bring a window with this exact title to the front. False if there is none.
