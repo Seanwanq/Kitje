@@ -48,11 +48,13 @@ Prefixes, engines and which plugins are on are all set in the settings window.
 | --- | --- |
 | `↑` `↓` | Move the selection |
 | `Tab`, or `→` at the end of the text | Take the grey completion: the selected result's name |
+| `Tab` on a folder's or browser's whole name | Search inside it: the name becomes a capsule, type after it |
+| `Backspace` in an empty field | Select the capsule; again to remove it |
 | `Enter` | Open / run / copy |
 | `Ctrl+Enter` | Show in Explorer |
 | `Ctrl+Shift+Enter` | Run as administrator |
 | `Ctrl+Shift+C` | Copy the full path |
-| `Esc` | Clear the search; again to close |
+| `Esc` | Clear the search; again to leave the capsule, or to close |
 | Click / double click | Select a row / open it (`Ctrl`+double click: show in Explorer) |
 
 ## Settings

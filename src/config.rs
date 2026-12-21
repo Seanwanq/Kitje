@@ -63,6 +63,8 @@ pub struct Config {
     /// Keyword of the engine used for that row.
     pub default_engine: String,
     pub engines: Vec<Engine>,
+    /// Inside a browser (issue #54), an engine keyword ("bd 天气") picks the engine.
+    pub browser_keywords: bool,
 
     /// Exchange rates for "100 usd to cny" (downloaded from open.er-api.com, no search text sent).
     pub currency: bool,
@@ -104,6 +106,7 @@ impl Default for Config {
             web_fallback: true,
             default_engine: "g".into(),
             engines: default_engines(),
+            browser_keywords: true,
             currency: true,
             system_commands: true,
             settings_pages: true,

@@ -62,6 +62,8 @@ pub enum Action {
     Open(String),
     /// A program with arguments.
     Launch { exe: String, args: String },
+    /// An address, in the browser that registered this http ProgId.
+    OpenWith { progid: String, url: String },
     Copy(String),
     StartEverything,
     /// Open the Everything troubleshooter (the hint row in fallback mode).

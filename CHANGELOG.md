@@ -33,6 +33,12 @@ release and fails if the tagged version has no section here.
   moves the selection.
 - At the right of the search field, the icon of what opens the selected result: the program
   a file opens with, the program itself, Explorer for folders, the browser for web rows.
+- Search inside a folder or a browser: when the search field holds a folder's or a browser's
+  whole name, `Tab` turns it into a capsule. In a folder, an empty field lists what changed
+  last and typing searches the folder and below; in a browser, an address opens as typed and
+  anything else is searched, with the engine its keyword names (Settings → Web search can turn
+  keywords off there). `Backspace` in an empty field selects the capsule and again removes it;
+  `Esc` in an empty field goes back to the name. The capsule stays when the window reopens.
 
 ### Changed
 
