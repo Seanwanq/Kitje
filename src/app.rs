@@ -327,9 +327,7 @@ impl Kitje {
         }
         // The capsule stays while what it stands for is still there; search it afresh.
         self.browsers = crate::browsers::list();
-        if self.scope.as_ref().is_some_and(|s| !s.still_there(&self.browsers)) {
-            self.scope = None;
-        }
+        self.scope = self.scope.take().and_then(|s| s.refresh(&self.browsers));
         if self.scope.is_some() {
             self.sent_scope = None;
         }
@@ -739,6 +737,10 @@ impl Kitje {
             Action::Launch { exe, args } => {
                 win::hide();
                 win::launch(&exe, &args);
+            }
+            Action::OpenWith { progid, url } => {
+                win::hide();
+                crate::browsers::open(&progid, &url);
             }
             Action::Run(cmd) => {
                 win::hide();
@@ -1484,7 +1486,7 @@ fn footer_actions(item: &Item) -> Vec<(&'static str, &'static str)> {
             out.push(("launcher.footer.open", "Enter"));
         }
         (Action::Open(u), None) if u.starts_with("http") => out.push(("launcher.footer.open_in_browser", "Enter")),
-        (Action::Open(_), None) | (Action::Launch { .. }, _) => out.push(("launcher.footer.open", "Enter")),
+        (Action::Open(_), None) | (Action::Launch { .. } | Action::OpenWith { .. }, _) => out.push(("launcher.footer.open", "Enter")),
         (Action::Copy(_), _) => out.push(("launcher.footer.copy", "Enter")),
         (Action::Run(_), _) => {
             out.push(("launcher.footer.admin", "Ctrl+Shift+Enter"));

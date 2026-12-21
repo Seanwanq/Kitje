@@ -15,13 +15,13 @@ use crate::item::{Action, Icon, Item};
 pub enum Scope {
     /// Files and folders in this folder and below.
     Folder { name: String, path: String },
-    /// Pass what is typed to this browser: an address as it is, anything else as a search.
+    /// Open what is typed in this browser: an address as it is, anything else as a search.
     Browser {
         name: String,
         /// The app, `shell:AppsFolder\…`: its icon.
         app: String,
-        /// The program to start with the address.
-        exe: String,
+        /// The ProgId it registered for http.
+        progid: String,
     },
 }
 
@@ -32,7 +32,7 @@ impl Scope {
             (_, Some(Kind::Folder)) => Some(Scope::Folder { name: item.title.clone(), path: item.path.clone() }),
             (Icon::Path(app, Kind::App), _) => {
                 let b = browsers.iter().find(|b| b.name.eq_ignore_ascii_case(&item.title))?;
-                Some(Scope::Browser { name: item.title.clone(), app: app.clone(), exe: b.handler.clone() })
+                Some(Scope::Browser { name: item.title.clone(), app: app.clone(), progid: b.progid.clone() })
             }
             _ => None,
         }
@@ -60,11 +60,15 @@ impl Scope {
         }
     }
 
-    /// Whether it can still be searched in: the folder is there, the browser installed.
-    pub fn still_there(&self, browsers: &[Browser]) -> bool {
+    /// The scope as it stands now, if it can still be searched in: the folder is there, the
+    /// browser installed (found by name, in case it registered anew).
+    pub fn refresh(self, browsers: &[Browser]) -> Option<Scope> {
         match self {
-            Scope::Folder { path, .. } => std::path::Path::new(path).is_dir(),
-            Scope::Browser { exe, .. } => browsers.iter().any(|b| b.handler.eq_ignore_ascii_case(exe)),
+            Scope::Folder { ref path, .. } => std::path::Path::new(path).is_dir().then_some(self),
+            Scope::Browser { name, app, .. } => {
+                let b = browsers.iter().find(|b| b.name.eq_ignore_ascii_case(&name))?;
+                Some(Scope::Browser { name, app, progid: b.progid.clone() })
+            }
         }
     }
 
@@ -73,22 +77,22 @@ impl Scope {
     pub fn items(&self, q: &str, cfg: &Config) -> Vec<Item> {
         match self {
             Scope::Folder { .. } => Vec::new(),
-            Scope::Browser { name, app, exe } => browser_item(name, app, exe, q, cfg).into_iter().collect(),
+            Scope::Browser { name, app, progid } => browser_item(name, app, progid, q, cfg).into_iter().collect(),
         }
     }
 }
 
-/// The one row inside a browser: open `q` as it is when it looks like an address, else search
+/// The one row inside a browser: open `q` when it looks like an address, else search
 /// it, with the engine its keyword names (when that is allowed) or the default one.
-fn browser_item(name: &str, app: &str, exe: &str, q: &str, cfg: &Config) -> Option<Item> {
+fn browser_item(name: &str, app: &str, progid: &str, q: &str, cfg: &Config) -> Option<Item> {
     let q = q.trim();
     if q.is_empty() {
         return None;
     }
     let icon = Icon::Path(app.to_string(), Kind::App);
-    if crate::plugins::as_url(q).is_some() {
+    if let Some(url) = crate::plugins::as_url(q) {
         let title = tf("scope.open", &[("browser", name), ("address", q)]);
-        return Some(Item::new(title, String::new(), icon, launch(exe, q)));
+        return Some(Item::new(title, String::new(), icon, open_with(progid, url)));
     }
     let keyword = cfg.browser_keywords.then(|| q.split_once(' ')).flatten().and_then(|(kw, rest)| {
         let rest = rest.trim();
@@ -104,12 +108,11 @@ fn browser_item(name: &str, app: &str, exe: &str, q: &str, cfg: &Config) -> Opti
     };
     let title = tf("scope.search", &[("browser", name), ("query", words)]);
     let subtitle = tf("scope.search_desc", &[("engine", &engine.name)]);
-    Some(Item::new(title, subtitle, icon, launch(exe, &engine.url_for(words))))
+    Some(Item::new(title, subtitle, icon, open_with(progid, engine.url_for(words))))
 }
 
-/// Start the browser with one argument, quoted.
-fn launch(exe: &str, arg: &str) -> Action {
-    Action::Launch { exe: exe.to_string(), args: format!("\"{}\"", arg.replace('"', "%22")) }
+fn open_with(progid: &str, url: String) -> Action {
+    Action::OpenWith { progid: progid.to_string(), url }
 }
 
 #[cfg(test)]
@@ -117,7 +120,7 @@ mod tests {
     use super::*;
 
     fn chrome() -> Vec<Browser> {
-        vec![Browser { name: "Google Chrome".into(), handler: r"C:\Chrome\chrome.exe".into() }]
+        vec![Browser { name: "Google Chrome".into(), progid: "ChromeHTML".into() }]
     }
 
     fn app(title: &str) -> Item {
@@ -146,8 +149,8 @@ mod tests {
             Scope::of(&folder(r"C:\work\project1"), &chrome()),
             Some(Scope::Folder { name: "project1".into(), path: r"C:\work\project1".into() })
         );
-        let Some(Scope::Browser { exe, .. }) = Scope::of(&app("google chrome"), &chrome()) else { panic!() };
-        assert_eq!(exe, r"C:\Chrome\chrome.exe");
+        let Some(Scope::Browser { progid, .. }) = Scope::of(&app("google chrome"), &chrome()) else { panic!() };
+        assert_eq!(progid, "ChromeHTML");
         assert_eq!(Scope::of(&app("Notepad"), &chrome()), None);
         let file = Item { icon: Icon::Path(r"C:\a.txt".into(), Kind::File), ..folder(r"C:\a.txt") };
         assert_eq!(Scope::of(&file, &chrome()), None);
@@ -157,27 +160,27 @@ mod tests {
         Scope::of(&app("Google Chrome"), &chrome()).unwrap()
     }
 
-    fn launched(args: &str) -> Option<Action> {
-        Some(Action::Launch { exe: r"C:\Chrome\chrome.exe".into(), args: args.into() })
+    fn opened(url: &str) -> Option<Action> {
+        Some(Action::OpenWith { progid: "ChromeHTML".into(), url: url.into() })
     }
 
     #[test]
-    fn addresses_go_to_the_browser_as_typed() {
-        assert_eq!(action(&browser(), "example.com/a"), launched("\"example.com/a\""));
-        assert_eq!(action(&browser(), "https://x.org"), launched("\"https://x.org\""));
+    fn addresses_go_to_the_browser() {
+        assert_eq!(action(&browser(), "example.com/a"), opened("https://example.com/a"));
+        assert_eq!(action(&browser(), "http://x.org"), opened("http://x.org"));
     }
 
     #[test]
     fn other_text_is_searched_with_the_default_engine() {
-        assert_eq!(action(&browser(), "rust egui"), launched("\"https://www.google.com/search?q=rust%20egui\""));
+        assert_eq!(action(&browser(), "rust egui"), opened("https://www.google.com/search?q=rust%20egui"));
     }
 
     #[test]
     fn an_engine_keyword_picks_the_engine_unless_turned_off() {
-        let Some(Action::Launch { args, .. }) = action(&browser(), "bd 天气") else { panic!() };
+        let Some(Action::OpenWith { url: args, .. }) = action(&browser(), "bd 天气") else { panic!() };
         assert!(args.contains("baidu.com"), "{args}");
         let off = Config { browser_keywords: false, ..cfg() };
-        let Some(Action::Launch { args, .. }) = browser().items("bd 天气", &off).into_iter().next().map(|i| i.action) else { panic!() };
+        let Some(Action::OpenWith { url: args, .. }) = browser().items("bd 天气", &off).into_iter().next().map(|i| i.action) else { panic!() };
         assert!(args.contains("google.com") && args.contains("bd%20"), "{args}");
     }
 
@@ -193,6 +196,16 @@ mod tests {
             let hint = tf("scope.hint", &[("name", "x")]);
             assert!(!hint.starts_with("scope."), "{lang:?}");
         }
+    }
+
+    #[test]
+    fn a_browser_stays_by_name_when_it_registers_anew() {
+        let moved = vec![Browser { name: "Google Chrome".into(), progid: "ChromeHTML.2".into() }];
+        let Some(Scope::Browser { progid, .. }) = browser().refresh(&moved) else { panic!() };
+        assert_eq!(progid, "ChromeHTML.2");
+        assert_eq!(browser().refresh(&[]), None, "uninstalled");
+        let gone = Scope::Folder { name: "x".into(), path: r"C:\no\such\folder".into() };
+        assert_eq!(gone.refresh(&[]), None);
     }
 
     #[test]
