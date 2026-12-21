@@ -1,9 +1,10 @@
 //! The welcome wizard's rules, kept apart from its window (`welcome_ui`): when it opens,
-//! which settings each interface language starts with, and the order of the greetings.
+//! which settings each interface language starts with, and how page 1 comes in.
 
 use std::path::Path;
 
 use crate::config::{Config, Engine};
+use crate::i18n::Lang;
 
 /// The wizard's pages, in order.
 pub const PAGES: usize = 6;
@@ -44,15 +45,71 @@ pub fn apply_language_defaults(cfg: &mut Config, lang: &str) {
     cfg.default_engine = "g".into();
 }
 
-/// The greetings page 1 shows before the language list: the system language first, then the
-/// other two, and back to the system language.
-pub fn greeting_order(system: &str) -> Vec<&'static str> {
-    let all = ["zh", "en", "nl"];
-    let first = all.into_iter().find(|&l| l == system).unwrap_or("en");
-    let mut order = vec![first];
-    order.extend(all.into_iter().filter(|&l| l != first));
-    order.push(first);
+/// The order page 1 lists the languages in (issue #49): the system's language first, then the
+/// others in their usual order (`Lang::ALL`).
+pub fn language_order(system: Lang) -> [Lang; Lang::ALL.len()] {
+    let mut order = Lang::ALL;
+    // Stable, so the others keep their order.
+    order.sort_by_key(|&l| l != system);
     order
+}
+
+/// Page 1's entrance (issue #46), `t` seconds into it (`intro_time`): kitje's icon holds in the
+/// middle, then moves up while the greeting and then the language list fade in under it. Each
+/// value runs from 0 to 1, eased. It takes as long with any number of languages. The icon's own
+/// fade-in keeps to when the icon came (`icon_shown`), not to this.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Intro {
+    /// How far the icon has moved from the middle up to its place.
+    pub rise: f32,
+    /// How far the greeting has faded in.
+    pub greeting: f32,
+    /// How far the language list (with its title and hint) has faded in.
+    pub list: f32,
+}
+
+/// The icon fades in over this long.
+const INTRO_ICON: f32 = 0.25;
+/// How long the icon holds in the middle before it moves up.
+const INTRO_HOLD: f32 = 0.40;
+/// How long it takes to move up.
+const INTRO_RISE: f32 = 0.45;
+// When the greeting and the list start to fade in, and how long that takes.
+const INTRO_GREETING: f32 = 0.55;
+const INTRO_LIST: f32 = 0.65;
+const INTRO_FADE: f32 = 0.30;
+/// When the entrance is over.
+pub const INTRO_END: f32 = INTRO_LIST + INTRO_FADE;
+
+/// Where page 1's entrance is `t` seconds into it: the icon holds, then rises while the
+/// greeting and then the list fade in. All of it is 1 from INTRO_END on.
+pub fn intro(t: f32) -> Intro {
+    let ease = crate::style::ease_out;
+    Intro {
+        rise: ease((t - INTRO_HOLD) / INTRO_RISE),
+        greeting: ease((t - INTRO_GREETING) / INTRO_FADE),
+        list: ease((t - INTRO_LIST) / INTRO_FADE),
+    }
+}
+
+/// The longest the entrance waits for kitje's icon before it starts without it.
+const INTRO_WAIT: f32 = 0.30;
+
+/// How far into page 1's entrance it is (the `t` for `intro`), `open` seconds after the wizard's
+/// first frame, when kitje's icon was first there at `icon_at` seconds (None: not yet). The shell
+/// loads the icon on another thread, so the entrance waits for it rather than have it pop in
+/// mid-way; an icon that is slow or never comes holds the page up for INTRO_WAIT at most.
+pub fn intro_time(open: f32, icon_at: Option<f32>) -> f32 {
+    let start = icon_at.map_or(INTRO_WAIT, |at| at.min(INTRO_WAIT));
+    (open - start).max(0.0)
+}
+
+/// How far kitje's icon has faded (and grown) in, `open` seconds after the wizard's first frame,
+/// when it was first there at `icon_at` seconds (None: not yet). It fades in over INTRO_ICON
+/// from when it came, so one that comes after INTRO_WAIT still fades in, wherever the entrance
+/// has got it to; one that comes in time is shown before the entrance moves it.
+pub fn icon_shown(open: f32, icon_at: Option<f32>) -> f32 {
+    icon_at.map_or(0.0, |at| crate::style::ease_out((open - at) / INTRO_ICON))
 }
 
 /// Whether PowerToys Run is turned on, from PowerToys' general settings file
@@ -271,9 +328,90 @@ mod tests {
     }
 
     #[test]
-    fn greetings_start_and_end_with_the_system_language() {
-        assert_eq!(greeting_order("zh"), ["zh", "en", "nl", "zh"]);
-        assert_eq!(greeting_order("nl"), ["nl", "zh", "en", "nl"]);
-        assert_eq!(greeting_order("en"), ["en", "zh", "nl", "en"]);
+    fn the_icon_holds_in_the_middle_then_moves_up() {
+        // Stays in the middle for 0.4 s.
+        assert_eq!(intro(0.0).rise, 0.0);
+        assert_eq!(intro(0.39).rise, 0.0, "still in the middle");
+        // Then moves up over 0.45 s.
+        let half = intro(0.4 + 0.225).rise;
+        assert!(half > 0.0 && half < 1.0, "moving at {half}");
+        assert_eq!(intro(0.85).rise, 1.0, "up by 0.85 s");
+        assert_eq!(intro(5.0).rise, 1.0, "and stays up");
+    }
+
+    #[test]
+    fn the_greeting_then_the_list_fade_in_as_the_icon_moves_up() {
+        for t in [0.0, 0.2, 0.4] {
+            assert_eq!((intro(t).greeting, intro(t).list), (0.0, 0.0), "nothing but the icon at {t}");
+        }
+        // The greeting comes first, the list after it.
+        let t = steps(0.4, 0.85).find(|&t| intro(t).greeting > 0.0).expect("greeting during the move");
+        assert_eq!(intro(t).list, 0.0, "the list waits for the greeting");
+        assert!(steps(0.4, INTRO_END).all(|t| intro(t).list <= intro(t).greeting));
+        // All of it is over in about a second.
+        let shown = Intro { rise: 1.0, greeting: 1.0, list: 1.0 };
+        assert_eq!(intro(1.0), shown);
+        assert_eq!(intro(INTRO_END), shown, "over at INTRO_END");
+        assert!(intro(INTRO_END - 0.05).list < 1.0, "and not long before");
+        // Never goes back.
+        let frames: Vec<Intro> = steps(0.0, 1.2).map(intro).collect();
+        for w in frames.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            assert!(a.rise <= b.rise && a.greeting <= b.greeting && a.list <= b.list, "{a:?} → {b:?}");
+        }
+    }
+
+    #[test]
+    fn the_entrance_waits_for_the_icon_but_not_for_long() {
+        // Nothing moves while the icon is still loading.
+        assert_eq!(intro_time(0.0, None), 0.0);
+        assert_eq!(intro_time(0.2, None), 0.0, "still waiting for the icon");
+        // It starts when the icon is there, from the beginning.
+        assert_eq!(intro_time(0.12, Some(0.12)), 0.0);
+        assert!((intro_time(0.62, Some(0.12)) - 0.5).abs() < 1e-6);
+        // An icon that is there at once: no wait at all.
+        assert!((intro_time(0.4, Some(0.0)) - 0.4).abs() < 1e-6);
+        // An icon that never comes (or comes late) holds the page up for 0.3 s at most.
+        assert!((intro_time(0.5, None) - 0.2).abs() < 1e-6);
+        assert!((intro_time(0.5, Some(0.45)) - 0.2).abs() < 1e-6, "a late icon does not restart it");
+        // Never goes back, whenever the icon comes.
+        for icon_at in [None, Some(0.0), Some(0.1), Some(0.29), Some(0.3), Some(0.7)] {
+            let times: Vec<f32> = steps(0.0, 1.5)
+                .map(|open| intro_time(open, icon_at.filter(|&at| at <= open)))
+                .collect();
+            assert!(times.windows(2).all(|w| w[0] <= w[1]), "{icon_at:?}: {times:?}");
+        }
+    }
+
+    #[test]
+    fn the_system_language_comes_first_then_the_usual_order() {
+        assert_eq!(language_order(Lang::Zh), [Lang::Zh, Lang::En, Lang::Nl]);
+        assert_eq!(language_order(Lang::En), [Lang::En, Lang::Zh, Lang::Nl]);
+        assert_eq!(language_order(Lang::Nl), [Lang::Nl, Lang::Zh, Lang::En]);
+    }
+
+    #[test]
+    fn the_icon_fades_in_when_it_comes_even_late() {
+        // Not there yet: nothing to show.
+        assert_eq!(icon_shown(0.5, None), 0.0);
+        // Fades in over 0.25 s from when it came, whenever that is.
+        for at in [0.0, 0.12, 0.3, 0.7, 2.0] {
+            assert!(icon_shown(at, Some(at)) < 0.01, "starts hidden when it comes at {at}");
+            let half = icon_shown(at + 0.12, Some(at));
+            assert!(half > 0.0 && half < 1.0, "fading in at {half} when it came at {at}");
+            assert_eq!(icon_shown(at + 0.25, Some(at)), 1.0, "fully shown 0.25 s after it came at {at}");
+            assert!(steps(at, at + 0.5).all(|t| icon_shown(t, Some(at)) <= icon_shown(t + 0.01, Some(at))));
+        }
+        // An icon that comes in time is fully shown before the entrance moves it up.
+        for at in [0.0, 0.12, 0.3] {
+            let up = steps(at, 2.0).find(|&open| intro(intro_time(open, Some(at))).rise > 0.0).unwrap();
+            assert_eq!(icon_shown(up, Some(at)), 1.0, "shown before it rises when it came at {at}");
+        }
+    }
+
+    /// Times from `from` up to (not including) `to`, 10 ms apart.
+    fn steps(from: f32, to: f32) -> impl Iterator<Item = f32> {
+        let n = ((to - from) / 0.01).ceil() as usize;
+        (0..n).map(move |i| from + i as f32 * 0.01)
     }
 }
