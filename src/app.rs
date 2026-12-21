@@ -901,6 +901,7 @@ impl Kitje {
         let ghost = (resp.has_focus() && at_end && current && !self.composition.is_composing())
             .then(|| self.items.get(self.selected))
             .flatten()
+            .filter(|item| item.completes())
             .and_then(|item| completion::ghost(&self.query, &item.title, item.is_answer()));
         self.completion_shown = false;
         if let Some(ghost) = ghost {
@@ -1516,6 +1517,20 @@ mod tests {
         assert_eq!(opener(&settings), Opener::Row);
         let calc = Item::new("36", "", Icon::Glyph(glyph::CALC, Tint::Orange), Action::Copy("36".into()));
         assert_eq!(opener(&calc), Opener::Row);
+    }
+
+    #[test]
+    fn names_and_answers_complete_but_rows_restating_the_search_do_not() {
+        let glyph_row = |g, action| Item::new("t", "", Icon::Glyph(g, Tint::Blue), action);
+        assert!(file(r"C:\a\b.txt", Kind::File).completes());
+        assert!(Item::new("Doc", "", Icon::Path(r"C:\x\WINWORD.EXE".into(), Kind::File), Action::Switch(1)).completes());
+        assert!(glyph_row(glyph::DISPLAY, Action::Open("ms-settings:display".into())).completes());
+        assert!(glyph_row(glyph::CALC, Action::Copy("36".into())).completes());
+        assert!(!glyph_row(glyph::GLOBE, Action::Open("https://example.com/?q=rust".into())).completes(), "web search");
+        assert!(!glyph_row(glyph::LINK, Action::Open("https://example.com".into())).completes(), "address");
+        assert!(!glyph_row(glyph::TERMINAL, Action::Run("dir".into())).completes(), "command line");
+        assert!(!glyph_row(glyph::BOOK, Action::Copy("apple".into())).completes(), "dictionary");
+        assert!(!glyph_row(glyph::WARNING, Action::StartEverything).completes(), "information");
     }
 
     #[test]

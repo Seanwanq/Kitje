@@ -135,6 +135,18 @@ impl Item {
         matches!(self.icon, Icon::Glyph(glyph::CALC | glyph::MONEY, _)) && matches!(self.action, Action::Copy(_))
     }
 
+    /// The title names what it opens (an app, file, window, command, setting) or is an
+    /// answer, so the search field may complete it. Rows that restate the search (web,
+    /// address, command line, dictionary) or only inform do not.
+    pub fn completes(&self) -> bool {
+        match (&self.action, &self.icon) {
+            (Action::None | Action::Run(_) | Action::StartEverything | Action::Troubleshoot, _) => false,
+            (Action::Copy(_), _) => self.is_answer(),
+            (Action::Open(_), Icon::Glyph(glyph::GLOBE | glyph::LINK, _)) => false,
+            _ => true,
+        }
+    }
+
     /// Stable identity for animations and keeping the selection.
     pub fn key(&self) -> String {
         if self.path.is_empty() { format!("{}\u{1}{:?}", self.title, self.action) } else { self.path.clone() }
