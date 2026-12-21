@@ -199,7 +199,7 @@ pub fn create() -> Option<TrayIcon> {
         } else if e.id == reload_id {
             reload();
         } else if e.id == quit_id {
-            std::process::exit(0);
+            win::quit();
         }
     })));
 

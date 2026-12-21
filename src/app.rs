@@ -656,7 +656,7 @@ impl Kitje {
                 self.confirm = None;
                 win::hide();
                 match cmd {
-                    SysCmd::KitjeQuit => std::process::exit(0),
+                    SysCmd::KitjeQuit => win::quit(),
                     SysCmd::KitjeReload => {
                         tray::reload();
                         self.cfg = config::get();

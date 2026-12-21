@@ -18,6 +18,14 @@ pub fn title() -> String {
     t("settings.title")
 }
 
+/// The launcher opens the troubleshooter, so it closes when the launcher quits; this window
+/// opens it itself only when no launcher runs.
+fn open_troubleshooter() {
+    if !ipc::send(ipc::Msg::Troubleshoot) {
+        win::open_troubleshooter();
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     General,
@@ -541,10 +549,10 @@ impl Settings {
                     if running {
                         ui.label(RichText::new(t("settings.files.running_badge")).color(Color32::from_rgb(48, 176, 82)));
                     } else if ui.button(t("settings.files.start")).clicked() && !win::start_everything() {
-                        win::open_troubleshooter();
+                        open_troubleshooter();
                     }
                     if ui.button(t("tray.everything")).clicked() {
-                        win::open_troubleshooter();
+                        open_troubleshooter();
                     }
                 },
             );

@@ -51,9 +51,8 @@ impl OnClick {
         if *self == OnClick::Nothing {
             return;
         }
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).args(self.encode().split_whitespace()).spawn();
-        }
+        let args = self.encode();
+        let _ = crate::win::spawn_window(&args.split_whitespace().collect::<Vec<_>>());
     }
 }
 

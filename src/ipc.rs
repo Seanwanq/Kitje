@@ -1,6 +1,7 @@
 //! A hidden message-only window, so the settings window, the welcome wizard (and a second
 //! `kitje.exe`) can tell the running launcher to reload its settings, to show itself (with a
-//! query typed in), or to quit (the installer), and ask whether its shortcut works. Messages
+//! query typed in), to open the Everything troubleshooter, or to quit (the installer), and ask
+//! whether its shortcut works. Messages
 //! arrive on the UI thread through the normal message loop, so nothing polls.
 
 use std::sync::OnceLock;
@@ -21,6 +22,7 @@ const WM_HOTKEY_CHECK: u32 = WM_APP + 4;
 const WM_WELCOME_PAGE: u32 = WM_APP + 5;
 const WM_WELCOME_CLOSED: u32 = WM_APP + 6;
 const WM_DEMO: u32 = WM_APP + 7;
+const WM_TROUBLESHOOT: u32 = WM_APP + 8;
 /// WM_COPYDATA's dwData for "show with this query".
 const COPY_QUERY: usize = 1;
 
@@ -34,6 +36,9 @@ pub enum Msg {
     WelcomeClosed,
     /// Show the launcher as the shortcut page's demonstration (sent by the launcher to itself).
     Demo,
+    /// Open the Everything troubleshooter, as the launcher's own window, so it closes when the
+    /// launcher quits (sent by the settings window).
+    Troubleshoot,
 }
 
 static ON_RELOAD: OnceLock<fn()> = OnceLock::new();
@@ -85,7 +90,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         // The same as Quit in the tray menu.
-        WM_QUIT_KITJE => std::process::exit(0),
+        WM_QUIT_KITJE => crate::win::quit(),
+        WM_TROUBLESHOOT => {
+            crate::win::open_troubleshooter();
+            LRESULT(0)
+        }
         // Apply the settings (the wizard may have just saved a new shortcut), then answer
         // whether the shortcut is registered.
         WM_HOTKEY_CHECK => {
@@ -131,6 +140,7 @@ pub fn send(msg: Msg) -> bool {
         Msg::WelcomePage(page) => (WM_WELCOME_PAGE, page),
         Msg::WelcomeClosed => (WM_WELCOME_CLOSED, 0),
         Msg::Demo => (WM_DEMO, 0),
+        Msg::Troubleshoot => (WM_TROUBLESHOOT, 0),
     };
     let Some(h) = launcher() else { return false };
     unsafe { PostMessageW(Some(h), code, WPARAM(wparam), LPARAM(0)) }.is_ok()
