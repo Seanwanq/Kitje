@@ -3,7 +3,8 @@
 //! acrylic, so the corners can be 20 px instead of DWM's fixed 8 px.
 //!
 //! Bottom to top: the host backdrop (what is behind the window, blurred by the system, the same
-//! source as system acrylic) with its colours made more vivid, a light tint, egui's swap chain,
+//! source as system acrylic) with its colours made more vivid and its brightness smoked toward
+//! the theme's (#64), a light tint, egui's swap chain,
 //! and a hairline border. Each layer is sized relative to the window and cut by the same
 //! nine-grid mask with rounded corners, so DWM keeps them at the window's size by itself while
 //! kitje animates the height; nothing in this tree changes per frame. (The research found that
@@ -50,6 +51,11 @@ const SMOOTH_EXTENT: f32 = 1.4;
 const SMOOTH_POWER: f32 = 3.0;
 /// How much more saturated the blurred backdrop is drawn than it is (1 = as it is).
 pub const SATURATION: f32 = 1.7;
+/// How much of the backdrop's brightness is left, toward black on the dark glass and toward
+/// white on the light one (#64): smoked glass. The colours behind stay as vivid, but whatever is
+/// behind, the glass stays dark (or light) enough for dim text: over a white window the dark
+/// glass is grey 63 instead of 119.
+pub const SMOKE: f32 = 0.45;
 
 /// The window's backdrop as egui draws it: the tint over DWM's acrylic; nothing on the glass,
 /// where the tint is in the composition tree.
@@ -72,6 +78,24 @@ pub(crate) fn saturation_matrix(s: f32) -> [f32; 20] {
         0.0,   0.0,   0.0,   1.0,
         0.0,   0.0,   0.0,   0.0,
     ];
+    m
+}
+
+/// The backdrop's colour matrix: saturated by SATURATION, then smoked by SMOKE toward black
+/// (`dark`: c × k) or toward white (1 − (1 − c) × k). The effect applies it to straight
+/// (unpremultiplied) colours, so the constant row is safe.
+pub(crate) fn backdrop_matrix(dark: bool) -> [f32; 20] {
+    let mut m = saturation_matrix(SATURATION);
+    for row in 0..4 {
+        for col in 0..3 {
+            m[row * 4 + col] *= SMOKE;
+        }
+    }
+    if !dark {
+        for col in 0..3 {
+            m[16 + col] += 1.0 - SMOKE;
+        }
+    }
     m
 }
 /// A rounded corner's coverage as a nine-grid source: a square of `side` pixels whose corners
@@ -178,10 +202,10 @@ impl D2dEffect {
         Ok(Self::effect("RoundedBackdrop", D2D1_COMPOSITE, vec![mode], vec![source, mask]))
     }
 
-    /// `source` with its saturation scaled by `s` (ColorMatrix).
-    fn saturate(source: IGraphicsEffectSource, s: f32) -> windows::core::Result<IGraphicsEffect> {
+    /// `source` through `matrix` (ColorMatrix).
+    fn color_matrix(source: IGraphicsEffectSource, matrix: &[f32; 20]) -> windows::core::Result<IGraphicsEffect> {
         let properties = vec![
-            PropertyValue::CreateSingleArray(&saturation_matrix(s))?.cast()?,
+            PropertyValue::CreateSingleArray(matrix)?.cast()?,
             PropertyValue::CreateUInt32(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)?.cast()?,
             // Clamp: more saturation must not push channels past 1.
             PropertyValue::CreateBoolean(true)?.cast()?,
@@ -265,6 +289,9 @@ pub struct Glass {
     hwnd: isize,
     /// Square corners and no border: the window is maximized.
     square: bool,
+    /// The backdrop is smoked toward black (else toward white): the tint is dark.
+    dark: bool,
+    backdrop: Option<SpriteVisual>,
     scale: f32,
     colors: (Color32, Color32),
 }
@@ -324,6 +351,8 @@ struct Ghost {
     copy: ContainerVisual,
     /// Blurs egui's picture.
     blur: CompositionEffectBrush,
+    /// The copy's backdrop, smoked for the theme.
+    backdrop: SpriteVisual,
 }
 
 impl Glass {
@@ -372,12 +401,14 @@ impl Glass {
                 motion: MotionState::Rest,
                 hwnd,
                 square: false,
+                dark: true,
+                backdrop: None,
                 scale: 0.0,
                 colors: (Color32::TRANSPARENT, Color32::TRANSPARENT),
             };
             glass.set_scale(gpu, scale)?;
             let root = glass.root.clone();
-            glass.add_sprite(&root, &glass.backdrop_brush()?)?;
+            glass.backdrop = Some(glass.add_sprite(&root, &glass.backdrop_brush(glass.dark)?)?);
             let tint: CompositionBrush = glass.tint.cast()?;
             glass.add_sprite(&root, &glass.masked(&tint, false)?)?;
             glass.set_content(swap_chain)?;
@@ -391,11 +422,12 @@ impl Glass {
         }
     }
 
-    /// The blurred backdrop, more saturated and cut by the rounded mask, through effects.
-    fn backdrop_brush(&self) -> windows::core::Result<CompositionBrush> {
+    /// The blurred backdrop, more saturated, smoked for the theme (`backdrop_matrix`) and cut by
+    /// the rounded mask, through effects.
+    fn backdrop_brush(&self, dark: bool) -> windows::core::Result<CompositionBrush> {
         let c = &self.compositor;
         let backdrop: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("backdrop"))?.cast()?;
-        let vivid: IGraphicsEffectSource = D2dEffect::saturate(backdrop, SATURATION)?.cast()?;
+        let vivid: IGraphicsEffectSource = D2dEffect::color_matrix(backdrop, &backdrop_matrix(dark))?.cast()?;
         let mask = CompositionEffectSourceParameter::Create(&HSTRING::from("mask"))?.cast()?;
         let effect = D2dEffect::keep_where(vivid, mask)?;
         let brush = c.CreateEffectFactory(&effect)?.CreateBrush()?;
@@ -431,7 +463,7 @@ impl Glass {
         let copy = c.CreateContainerVisual()?;
         copy.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         copy.SetIsVisible(false)?;
-        self.add_sprite(&copy, &self.backdrop_brush()?)?;
+        let backdrop = self.add_sprite(&copy, &self.backdrop_brush(self.dark)?)?;
         let tint: CompositionBrush = self.tint.cast()?;
         self.add_sprite(&copy, &self.masked(&tint, false)?)?;
         // egui's picture, blurred, through the rounded mask.
@@ -449,7 +481,7 @@ impl Glass {
         let border: CompositionBrush = self.border.cast()?;
         self.add_sprite(&copy, &self.masked(&border, true)?)?;
         shadow.outer.Children()?.InsertAtTop(&copy)?;
-        let ghost = Ghost { outer: shadow.outer.clone(), copy, blur };
+        let ghost = Ghost { outer: shadow.outer.clone(), copy, blur, backdrop };
         ghost.fit(shadow.margins_px())?;
         Ok(Some(ghost))
     }
@@ -616,6 +648,17 @@ impl Glass {
         self.tint.SetColor(color(tint))?;
         self.border.SetColor(color(if self.square { Color32::TRANSPARENT } else { border }))?;
         self.colors = (tint, border);
+        let [r, g, b, _] = tint.to_srgba_unmultiplied();
+        let dark = (r as u32 + g as u32 + b as u32) < 3 * 128;
+        if dark != self.dark {
+            self.dark = dark;
+            if let Some(sprite) = &self.backdrop {
+                sprite.SetBrush(&self.backdrop_brush(dark)?)?;
+            }
+            if let Some(ghost) = &self.ghost {
+                ghost.backdrop.SetBrush(&self.backdrop_brush(dark)?)?;
+            }
+        }
         Ok(())
     }
 }
@@ -711,6 +754,19 @@ mod tests {
         let [r, g, b] = apply(&m, [0.6, 0.4, 0.4]);
         assert!(r > 0.6 && g < 0.4 && b < 0.4, "a reddish grey gets redder: {r} {g} {b}");
         assert_eq!(m[15], 1.0, "alpha untouched");
+    }
+
+    #[test]
+    fn smoke_darkens_toward_black_or_lightens_toward_white() {
+        let (dark, light) = (backdrop_matrix(true), backdrop_matrix(false));
+        let near = |a: [f32; 3], b: f32| a.iter().all(|c| (c - b).abs() < 1e-5);
+        assert!(near(apply(&dark, [1.0; 3]), SMOKE), "white behind the dark glass");
+        assert!(near(apply(&dark, [0.0; 3]), 0.0), "black stays black");
+        assert!(near(apply(&light, [0.0; 3]), 1.0 - SMOKE), "black behind the light glass");
+        assert!(near(apply(&light, [1.0; 3]), 1.0), "white stays white");
+        let [r, g, _] = apply(&dark, [0.6, 0.4, 0.4]);
+        assert!(r - g > 0.2 * SMOKE, "colours keep their saturation, only darker: {r} {g}");
+        assert_eq!(dark[15], 1.0, "alpha untouched");
     }
 
     #[test]
